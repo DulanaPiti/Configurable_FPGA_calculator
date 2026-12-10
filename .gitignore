@@ -1,0 +1,57 @@
+
+# Quartus generated databases and outputs
+**/db/
+**/incremental_db/
+**/output_*/
+**/simulation/
+*.qws
+*.smsg
+*.jdi
+
+# Simulation builds
+**/build/
+*.vvp
+*.vcd
+*.fst
+
+# Generated logs and programming images
+*.log
+*.sof
+*.pof
+*.jic
+*.rbf
+
+# Local backups and Python cache
+**/backups/
+*.bak
+*.bak_*
+**/__pycache__/
+*.pyc
+# Quartus generated files
+**/db/
+**/incremental_db/
+**/output_*/
+**/simulation/
+*.qws
+*.smsg
+*.jdi
+
+# Simulation builds
+**/build/
+*.vvp
+*.vcd
+*.fst
+
+# Logs and programming images
+*.log
+*.sof
+*.pof
+*.jic
+*.rbf
+
+# Backups and Python cache
+**/backups/
+*.bak
+*.bak_*
+**/__pycache__/
+*.pyc

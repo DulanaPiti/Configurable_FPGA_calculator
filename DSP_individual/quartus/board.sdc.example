@@ -1,0 +1,8 @@
+# Copy to board.sdc and REPLACE period with verified oscillator period in ns.
+# 50 MHz ->20 ns; 25 MHz ->40 ns. No PLL used.
+# create_clock -name clk -period <actual_period_ns> [get_ports clk]
+# derive_clock_uncertainty
+# Asynchronous reset is synchronized inside board_selftest.
+# set_false_path -from [get_ports reset_n]
+# LEDs are human-observed, not synchronous external interfaces.
+# set_false_path -to [get_ports {passed failed running heartbeat}]

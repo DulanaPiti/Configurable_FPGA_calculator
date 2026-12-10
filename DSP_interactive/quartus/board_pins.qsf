@@ -1,0 +1,13 @@
+set_location_assignment PIN_R8  -to clk
+set_location_assignment PIN_J15 -to reset_n
+set_location_assignment PIN_A15 -to passed
+set_location_assignment PIN_A13 -to failed
+set_location_assignment PIN_B13 -to running
+set_location_assignment PIN_A11 -to heartbeat
+
+foreach port {clk reset_n passed failed running heartbeat} {
+    set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to $port
+}
+
+set_global_assignment -name RESERVE_ALL_UNUSED_PINS "AS INPUT TRI-STATED"
+set_global_assignment -name NUM_PARALLEL_PROCESSORS 4

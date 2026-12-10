@@ -1,0 +1,61 @@
+// Restoring division. STEPS=1 iterative; STEPS=2/4 partially unrolled.
+// Signed division truncates toward zero; remainder has dividend sign.
+// Outputs are extended to 128 bits. MIN/-1 wraps to MIN with overflow=1.
+module int_divider #(parameter integer STEPS=1)(
+ input logic clk,rst,start,signed_mode,
+ input logic [2:0] width_sel,
+ input logic [127:0] a,b,
+ output logic busy,done,error,divide_by_zero,overflow,
+ output logic [127:0] quotient,remainder
+);
+ function automatic integer bits_for(input logic [2:0] s);
+  case(s) 0:bits_for=8;1:bits_for=16;2:bits_for=32;3:bits_for=64;4:bits_for=128;default:bits_for=8;endcase
+ endfunction
+ function automatic [127:0] extend_n(input logic [127:0] v,input integer w,input logic s);
+  logic [127:0] m;
+  begin m={128{1'b1}}>>(128-w);extend_n=(v&m)|((s&&v[w-1])?~m:128'd0);end
+ endfunction
+ integer n,left,j,wn;
+ logic [127:0] mask,aa,bb,amag,bmag,den,q,qn,mask_saved,qsign,rsign;
+ logic [128:0] remreg,rn,trial;
+ logic na,nb,negq,negr,sm;
+ always_comb begin
+  n=bits_for(width_sel);mask={128{1'b1}}>>(128-n);
+  aa=a&mask;bb=b&mask;na=signed_mode&&aa[n-1];nb=signed_mode&&bb[n-1];
+  amag=na?((~aa+128'd1)&mask):aa;bmag=nb?((~bb+128'd1)&mask):bb;
+  qn=q;rn=remreg;trial=0;
+  for(j=0;j<STEPS;j=j+1) begin
+   if(j<left) begin
+    trial=(rn<<1);trial[0]=qn[wn-1];qn=(qn<<1)&mask_saved;
+    if(trial>={1'b0,den}) begin rn=trial-{1'b0,den};qn[0]=1;end
+    else rn=trial;
+   end
+  end
+  qsign=negq ? (~qn+128'd1):qn;
+  rsign=negr ? (~rn[127:0]+128'd1):rn[127:0];
+ end
+ always_ff @(posedge clk) begin
+  if(rst) begin
+   busy<=0;done<=0;error<=0;divide_by_zero<=0;overflow<=0;quotient<=0;remainder<=0;
+   den<=0;q<=0;remreg<=0;left<=0;wn<=8;mask_saved<=0;negq<=0;negr<=0;sm<=0;
+  end else begin
+   done<=0;
+   if(start&&!busy) begin
+    error<=width_sel>4;divide_by_zero<=0;overflow<=0;
+    if(width_sel>4) begin quotient<=0;remainder<=0;done<=1;end
+    else if(bb==0) begin
+     divide_by_zero<=1;quotient<=extend_n(mask,n,signed_mode);remainder<=extend_n(aa,n,signed_mode);done<=1;
+    end else begin
+     busy<=1;den<=bmag;q<=amag;remreg<=0;left<=n;wn<=n;mask_saved<=mask;
+     negq<=na^nb;negr<=na;sm<=signed_mode;
+     overflow<=signed_mode&&(aa==(128'd1<<(n-1)))&&(bb==mask);
+    end
+   end else if(busy) begin
+    q<=qn;remreg<=rn;
+    if(left<=STEPS) begin
+     quotient<=extend_n(qsign,wn,sm);remainder<=extend_n(rsign,wn,sm);busy<=0;done<=1;left<=0;
+    end else left<=left-STEPS;
+   end
+  end
+ end
+endmodule

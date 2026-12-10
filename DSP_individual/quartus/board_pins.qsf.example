@@ -1,0 +1,12 @@
+# DO NOT SOURCE THIS FILE AS-IS. Copy to board_pins.qsf and fill verified values.
+# EP4CE22F17C6N is the FPGA part, NOT the development-board pinout.
+# set_location_assignment PIN_<clock_pin> -to clk
+# set_location_assignment PIN_<reset_button_pin> -to reset_n
+# set_location_assignment PIN_<led1_pin> -to passed
+# set_location_assignment PIN_<led2_pin> -to failed
+# set_location_assignment PIN_<led3_pin> -to running
+# set_location_assignment PIN_<led4_pin> -to heartbeat
+# Set each port's I/O standard to match its bank supply and board circuit.
+# Example ONLY after verifying 3.3 V bank: 
+# set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to clk
+# Repeat for all other ports. Do not assume 3.3 V.

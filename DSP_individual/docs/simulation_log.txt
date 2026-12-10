@@ -1,0 +1,16 @@
+Generated 1490 integer cases and 36 matrix cases
+PASS integer: 1490 cases x 4 architectures + invalid/reset
+- tb/tb_integer.sv:69: Verilog $finish
+- S i m u l a t i o n   R e p o r t: Verilator 5.49
+- Verilator: $finish at 755us; walltime 0.151 s; speed 5.032 ms/s
+- Verilator: cpu 0.150 s on 1 threads; allocated 6 MB
+PASS matrix: 36 cases x 2 architectures, all valid elements, latency, invalid size
+- tb/tb_matrix.sv:44: Verilog $finish
+- S i m u l a t i o n   R e p o r t: Verilator 5.49
+- Verilator: $finish at 106us; walltime 0.007 s; speed 15.055 ms/s
+- Verilator: cpu 0.007 s on 1 threads; allocated 6 MB
+PASS board BIST after 867 clocks
+- tb/tb_board.sv:13: Verilog $finish
+- S i m u l a t i o n   R e p o r t: Verilator 5.49
+- Verilator: $finish at 9us; walltime 0.000 s; speed 20.148 ms/s
+- Verilator: cpu 0.000 s on 1 threads; allocated 6 MB
