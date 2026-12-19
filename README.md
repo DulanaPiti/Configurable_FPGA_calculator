@@ -16,6 +16,28 @@ Choose an operation, enter operands and click **Load inputs**. Use **Step** to a
 | Page 10 · Divide | Signed 8-bit −123 ÷ 99 | Clock 8 subtracts 99 from 123. Clock 9 applies the signs, giving quotient −1 and remainder −24. |
 | Page 11 · Matrix | Load the default 3 × 3 example and click the first cell of C | Follow the highlighted row and column. Products 2, −2 and 12 give a final sum of 12 on clock 5. |
 
+### Read the live datapath
+
+Select a block to pause playback and see its full value and role. **Solid teal arrows** show active transfers. **Dashed arrows** show idle connections. **Amber blocks** show values written on the selected clock edge. A dash inside a block means no valid data is available for that stage.
+
+- **Multiplier** — Follow the low bit of `mplier` to the selector. It chooses either the shifted `mcand` or zero. The adder combines that value with `acc`, and the feedback arrow carries the sum into the next iteration.
+- **Divider** — Follow the top active bit of `q` into the trial remainder. The comparison with `den` determines whether to subtract and which bit to append to the quotient. The diagram shows the full shift register and the quotient bits produced so far separately.
+- **Matrix multiplier** — Follow reads from `mem_a` and `mem_b` through the operand registers, multiplier, product register (`preg`) and accumulator (`acc`) to `mem_c`. All sizes use address `7 × row + column`, with indices starting at zero.
+
+#### Trace the first matrix result
+
+Choose **Matrix multiplier**, keep the default 3 × 3 inputs and click the top-left cell of C. This jumps to clock 1. Use **Step** to follow the remaining clocks.
+
+| Clock | A and B addresses read | New product in `preg` | What the adder does |
+|---|---|---|---|
+| 1 | A[0], B[0] | — | Waits for the first product |
+| 2 | A[1], B[7] | 1 × 2 = 2 | Waits for the product register |
+| 3 | A[2], B[14] | 2 × (−1) = −2 | Adds the previous product, giving 0 + 2 = 2 |
+| 4 | — | 3 × 4 = 12 | Adds −2, bringing the sum back to 0 |
+| 5 | — | — | Writes 0 + 12 = 12 to `mem_c[0]` and clears `acc` |
+
+**Why does clock 3 show two different products?** The adder reads the old value of `preg` while the multiplier writes the next one. This overlap lets the pipeline accept a new pair of operands each clock until the row and column are exhausted.
+
 The lab runs a JavaScript teaching model in your browser. Its times assume a 50 MHz core clock and exclude host and JTAG overhead. For live FPGA results, follow the Linux or Windows instructions below.
 
 To rebuild the guide, install a LaTeX distribution with TikZ and Latin Modern, then run `pdflatex FPGA_Guide.tex` from `docs/` using the [editable source](docs/FPGA_Guide.tex).
