@@ -1,11 +1,11 @@
 <!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>FPGA • Arithmetic lab</title>
 <style>
 *{box-sizing:border-box}body{background:#eff3f5;color:#16314b;font:16px/1.5 system-ui;margin:0}main{max-width:1050px;margin:auto;padding:3vw}small,label{font-size:13px;font-weight:650;color:#456071}h1{letter-spacing:-1.6px;margin:4px 0 18px}button,input,select,textarea{font:inherit;border:1px solid #cad5dc;border-radius:8px;padding:8px;background:white;color:inherit;max-width:100%}button{cursor:pointer;padding:9px 15px;font-weight:600}button:hover,.on{background:#007575;color:white}button:disabled{opacity:.45}section{background:white;padding:20px;border-radius:16px;margin:14px 0}nav,.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}label{flex:1;min-width:100px}input,textarea,select{display:block;width:100%;font:16px monospace;margin-top:5px}textarea{height:155px}.dark{background:#15314b;color:white}.dark small{color:#9ee4d9}#eq{font:bold 22px/1.5 monospace;overflow-wrap:anywhere;margin:10px 0}#bar{accent-color:#02b8a4;margin:18px 0}#err{color:#ae3426}article{flex:1;min-width:160px;background:#eef4f6;padding:12px;border-radius:9px;overflow-wrap:anywhere}strong{display:block;font:600 19px monospace}code{font-size:14px;letter-spacing:2px}mark,.hot{background:#ffda87;color:#16314b;border-radius:4px}table{border-spacing:3px;font:14px monospace}td,th{padding:7px;text-align:center;background:#eef4f6;border-radius:4px}.sel{background:#b6ebe3}.scroll{overflow:auto}h3{margin:8px 0}#grid{justify-content:space-around}#grid button{padding:5px;font:inherit}summary{cursor:pointer}p{margin:10px 0}
-</style>
+svg g{cursor:pointer}svg g:hover rect,svg g:focus rect{stroke:#007975;stroke-width:2}</style>
 <main><small>DE0-NANO　 /　 50 MHz　 /　 OFFLINE SIMULATION</small><h1>Arithmetic lab</h1>
 <nav id=tabs></nav><section><div id=form class=row></div><div id=err role=alert></div></section>
 <section class=dark><div class=row><small id=clock></small><small style="margin-left:auto" id=phase></small></div><div id=eq></div><div id=why></div><input type=range min=0 id=bar aria-label="Clock cycle"><nav style="color:#15314b"><button onclick="go(0)">Reset</button><button id=prev onclick="go(t-1)">← Back</button><button id=play class=on onclick="toggle()">▶ Play</button><button id=next onclick="go(t+1)">Step →</button><button onclick="go(L)">Result</button><select id=speed style="width:auto;margin:0" aria-label=Speed><option value=1300>Slow</option><option value=550>Normal</option><option value=95>Fast</option></select></nav></section>
-<section id=view></section><small>Teaching model • One bit per clock or one matrix lane. Times exclude Python, JTAG and command handling. No board connection.</small></main>
+<section id=mapview></section><section id=view></section><small>Teaching model • One bit per clock or one matrix lane. Times exclude Python, JTAG and command handling. No board connection.</small></main>
 <script>
 const $=id=>document.getElementById(id),names=['Multiplier','Divider','Matrix multiplier'],abs=x=>x<0n?-x:x
 let op,t,L,timer,N,A,B,a,b,frames,C
@@ -59,7 +59,75 @@ function go(x,run=false){
  s+=(x?'':'<tr>')+'<td class="'+(hot?'hot':sel&&z!='C'?'sel':'')+'">'+(z=='C'?'<button onclick="go('+(h*d+1)+')">'+(h*d+d<=t?v:'·')+'</button>':v)+'</td>'+(x==N-1?'</tr>':'')});return s+'</table></div>'}
  html='<div id=grid class="row scroll">'+grid(A,'A')+grid(B,'B')+grid(C,'C')+'</div><p>Dot product　'+Array.from({length:N},(_,h)=>(j>=3&&h==k?'<mark>':'')+'('+A[row*N+h]+' × '+B[h*N+col]+')'+(j>=3&&h==k?'</mark>':'')).join(' + ')+'</p><div class=row>'+card('1 · Select',j&&j<=N?'k = '+(j-1):'—')+card('2 · Product register',j>=2&&j<=N+1?term(i,j-2):'—')+card('3 · Sum after edge',sum)+'</div><p>Local cycle '+j+' / '+d+' · Amber marks the term entering the sum and its destination. Indices start at zero.</p>'
  }
- $('phase').textContent=phase;$('eq').textContent=title;$('why').textContent=why;$('view').innerHTML=html
+ $('phase').textContent=phase;$('eq').textContent=title;$('why').textContent=why;$('view').innerHTML=html;$('mapview').innerHTML=circuit()
 }
+let traces=[]
+function inspectBlock(i){
+ stop()
+ $('probe').textContent=traces[i]
+}
+function circuit(){
+ traces=[]
+ let wires='',blocks='',caption=''
+ function box(x,y,name,value,info,kind='reg'){
+  let full=String(value),short=full.length>20?full.slice(0,8)+'…'+full.slice(-8):full
+  let i=traces.push(name+'  ·  '+full+' — '+info)-1
+  let color={reg:'#def3f0',logic:'#edf2f6',mem:'#e5e6fc',write:'#ffda87'}[kind]
+  blocks+='<g role="button" tabindex="0" onclick="inspectBlock('+i+')" onkeydown="if(event.key===\'Enter\')inspectBlock('+i+')" transform="translate('+x+' '+y+')"><title>'+traces[i]+'</title><rect x="-109" y="-33" width="218" height="66" rx="9" fill="'+color+'"/><text y="-7" font-size="14" font-weight="600">'+name+'</text><text y="17" font-size="16" font-family="monospace">'+short+'</text></g>'
+ }
+ function line(path,on=true){
+  wires+='<path d="M'+path+'" fill="none" stroke="'+(on?'#007975':'#a4b4c0')+'" stroke-width="2.5" '+(on?'':'stroke-dasharray="5 5"')+' marker-end="url(#'+(on?'live':'idle')+')"/>'
+ }
+ const blank='—',active=t>0
+ if(op==0){
+  let f=frames[t],prev=frames[Math.max(t-1,0)],u=BigInt(Math.max(0,t-1)),v=a<<u,w=b>>u,neg=(A<0n)!=(B<0n)
+  box(130,50,'mcand · 256 bits',v,'Magnitude of A before this step. Shift left one place per iteration.')
+  box(430,50,'mplier · 128 bits',w,'Magnitude of B before this step. Shift right one place per iteration.')
+  box(730,50,'acc · old sum',prev.r,'The previous clock stored this sum. It feeds the adder.')
+  box(130,164,'Select A or zero',active?(f.bit?v:0n):blank,'The low bit of mplier controls this selector.','logic')
+  box(430,164,'Low bit',w&1n,'One selects the shifted A. Zero selects zero.','logic')
+  box(730,164,'Adder',active?f.r:blank,'Add the selected value to the previous sum.','logic')
+  box(130,278,'left · bits remaining',N-t,'Counts down once per cycle, including zero bits.')
+  box(430,278,'product · sign applied',t==L?(neg?-f.r:f.r):blank,'At completion, negate the updated sum if exactly one input was negative.',t==L?'write':'reg')
+  box(730,278,'Updated sum',f.r,'This becomes the old sum on the next iteration.',active?'write':'reg')
+  line('130 83V130',active&&!!f.bit);line('430 83V130',active);line('321 164H242',active)
+  line('130 197V220H582V164H618',active);line('730 83V130',active);line('730 197V244',active);line('621 278H542',t==L)
+  line('839 278H858V50H842',active&&t<L)
+  caption='Read the top row before the clock edge. The outer loop carries the updated sum to the next iteration. Only the last clock writes product.'
+ }else if(op==1){
+  let h=Math.min(N,t),f=frames[h],prev=frames[Math.max(0,t-1)],run=active&&t<=N,end=active&&t==L
+  let qreg=((a<<BigInt(Math.min(t? t-1:0,N)))&((1n<<BigInt(N))-1n))|prev.q
+  if(!L)return '<h3>Divide-by-zero bypass</h3>The zero detector raises divide_by_zero on acceptance. The iterative registers do not advance.'
+  box(130,50,'q · before shift',qreg,'Holds unprocessed dividend bits above the quotient bits already produced. Its top active bit enters the trial.')
+  box(430,50,'remreg · before',prev.r,'The running unsigned remainder starts at zero.')
+  box(730,50,'den · divisor',b,'Stored magnitude of B. This stays constant.')
+  box(130,164,'Incoming bit',run?f.bit:blank,'Take the highest remaining dividend bit.','logic')
+  box(430,164,'Trial · 2R + bit',run?f.v:blank,'Shift the remainder left and insert the incoming bit.','logic')
+  box(730,164,'Compare / subtract',run?(f.v>=b?'Subtract · bit 1':'Keep · bit 0'):blank,'Subtract only when the trial is at least the divisor.','logic')
+  box(730,278,'remreg · after',f.r,'The remainder feeds the next trial.',run?'write':'reg')
+  box(430,278,'Quotient bits so far',f.q,'Append the comparison bit at the low end of q. This shows only the quotient portion, in decimal.',run?'write':'reg')
+  box(130,278,'Finalize signs',end?'Q and R ready':blank,'Use the saved signs for both outputs. Check overflow before interpreting Q.',end?'write':'reg')
+  line('130 83V130',run);line('239 164H318',run);line('430 83V130',run);line('539 164H618',run);line('730 83V130',run)
+  line('730 197V244',run);line('668 197V221H430V244',run);line('321 278H242',end);line('730 311V333H130V314',end)
+  caption='Each clock updates q and remreg together. The next clock reads those values. The extra final clock applies the signs to both outputs.'
+ }else{
+  let d=N+2,i=Math.max(0,Math.floor((t-1)/d)),j=t-i*d,r=Math.floor(i/N),c=i%N,k=j-1,read=j>0&&j<=N,mul=j>=2&&j<=N+1,add=j>=3,write=j==d
+  let old=0n;for(let h=0;h<j-3;h++)old+=term(i,h)
+  let result=add?old+term(i,j-3):0n
+  box(130,50,'mem_a · 49 × 16',read?'['+(7*r+k)+'] = '+A[r*N+k]:blank,'Read address = 7 × row + k. Each row reserves seven slots.','mem')
+  box(130,164,'mem_b · 49 × 16',read?'['+(7*k+c)+'] = '+B[k*N+c]:blank,'Read address = 7 × k + column.','mem')
+  box(430,50,'am_reg / bm_reg',read?abs(A[r*N+k])+' × '+abs(B[k*N+c]):blank,'New magnitudes captured this edge. sign_reg stores their sign XOR. They multiply next cycle.',read?'write':'reg')
+  box(430,164,'mul_tree + sign',mul?A[r*N+j-2]+' × '+B[(j-2)*N+c]:blank,'Uses the previous register pair. The balanced adder tree multiplies magnitudes and sign logic corrects the product.','logic')
+  box(730,164,'preg · 32 bits',mul?term(i,j-2):blank,'The product written now enters the adder on the following clock.',mul?'write':'reg')
+  box(730,50,'acc · before',old,'The 35-bit running sum feeds the adder.')
+  box(730,278,'Adder · old acc + preg',add?old+' + ('+term(i,j-3)+')':blank,'Uses the previous product register, sign-extended to 35 bits.','logic')
+  box(430,278,'acc · after',write?0n:result,'On the last cycle the sum goes to C and the accumulator clears.',add?'write':'reg')
+  box(130,278,'mem_c · 49 × 35',write?'['+(7*r+c)+'] = '+result:blank,'Write address = 7 × row + column. Only the final addition writes memory.',write?'write':'mem')
+  line('239 50H318',read);line('239 164H280V71H318',read);line('430 83V130',mul);line('539 164H618',mul);line('730 197V244',add);line('839 50H858V278H842',add);line('621 278H542',add&&!write);line('730 311V333H130V314',write)
+  caption='Each arrow leaving a register uses its previous value. Amber shows new writes. '+(write?'The final sum goes directly to C and acc clears.':'A pair read now reaches preg one clock later and the adder two clocks later.')
+ }
+ return '<h3>Live datapath</h3><small>Teal arrows · active　 Dashed · idle　 Amber · written this cycle</small><div class="scroll"><svg viewBox="0 0 875 345" style="min-width:650px;width:100%;display:block" text-anchor="middle" fill="#15314b"><defs>'+['live','idle'].map((id,i)=>'<marker id="'+id+'" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="'+(i?'#a4b4c0':'#007975')+'"/></marker>').join('')+'</defs>'+wires+blocks+'</svg></div><article id="probe">'+caption+'</article><small>Select any block to pause and inspect its full value. This is a simplified data path. Dashes in blocks mean no valid data.</small>'
+}
+
 init(0)
 </script>
