@@ -4,6 +4,22 @@ Configurable-width integer multiplication and division, and signed matrix multip
 
 The repository contains an automatic board self-test project and an interactive project. The interactive application accepts operands on a computer, sends them to the FPGA over JTAG, reads the hardware results, and compares them with independently calculated software references.
 
+## Explore the arithmetic offline
+
+Open the [illustrated guide](docs/FPGA_Guide.pdf) alongside the [interactive lab](docs/FPGA_Lab.html). On GitHub, open the HTML file and choose **Download raw file**, then open the saved file in Chrome or Firefox. If you cloned the repository, open `docs/FPGA_Lab.html` directly.
+
+Choose an operation, enter operands and click **Load inputs**. Use **Step** to advance one clock, **Back** to revisit a decision, or **Play** to run automatically. Drag the slider to inspect a particular cycle.
+
+| Guide | Try this | What to watch |
+|---|---|---|
+| Page 9 · Multiply | Signed 8-bit −13 × 7 | The low bit selects each addition. The sum reaches 91 on clock 3 and the signed result is −91 on clock 8. |
+| Page 10 · Divide | Signed 8-bit −123 ÷ 99 | Clock 8 subtracts 99 from 123. Clock 9 applies the signs, giving quotient −1 and remainder −24. |
+| Page 11 · Matrix | Load the default 3 × 3 example and click the first cell of C | Follow the highlighted row and column. Products 2, −2 and 12 give a final sum of 12 on clock 5. |
+
+The lab runs a JavaScript teaching model in your browser. Its times assume a 50 MHz core clock and exclude host and JTAG overhead. For live FPGA results, follow the Linux or Windows instructions below.
+
+To rebuild the guide, install a LaTeX distribution with TikZ and Latin Modern, then run `pdflatex FPGA_Guide.tex` from `docs/` using the [editable source](docs/FPGA_Guide.tex).
+
 ## Project status
 
 - Integer regression: **1,490 cases across four architectures**, plus invalid-configuration, operand-capture and reset checks.
@@ -17,7 +33,7 @@ These results describe the tested configurations below, not every possible param
 
 ## Repository organization
 
-Place this README at the repository root, alongside both project directories.
+The two hardware projects share the learning materials in [`docs/`](docs/).
 
 | Path | Purpose |
 |---|---|

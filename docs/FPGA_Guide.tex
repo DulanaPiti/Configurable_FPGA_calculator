@@ -1,0 +1,309 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=21mm,top=23mm,bottom=24mm,headheight=15pt]{geometry}
+\usepackage{amsmath,lmodern,booktabs,fancyhdr,tikz}
+\definecolor{navy}{HTML}{15314B}
+\definecolor{teal}{HTML}{006E70}
+\definecolor{pale}{HTML}{E7F4F2}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\sffamily\color{teal}DIGITAL SYSTEM DESIGN / INDIVIDUAL}
+\fancyhead[R]{\small\sffamily DE0-Nano}
+\fancyfoot[L]{\small\sffamily Dulana Pitiwaduge \quad / \quad DSP\_interactive}
+\fancyfoot[R]{\sffamily\thepage}
+\setlength{\parindent}{0pt}\setlength{\parskip}{6pt}
+\renewcommand{\arraystretch}{1.22}\linespread{1.07}
+\newcommand{\pagehead}[2]{\clearpage{\sffamily\bfseries\color{teal}#1\par}{\sffamily\bfseries\huge #2\par}\medskip}
+\newcommand{\sub}[1]{\par\medskip{\sffamily\bfseries\large\color{teal}#1\par}}
+\newcommand{\note}[1]{\par\medskip\begingroup\setlength{\fboxsep}{10pt}\colorbox{pale}{\parbox{\dimexpr\linewidth-20pt}{#1}}\endgroup\par}
+\newcommand{\src}[1]{\vfill{\small\sffamily\color{teal}Code to open\quad\texttt{\detokenize{#1}}\par}}
+\newcommand{\tab}[2]{\par\begingroup\small\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}#1@{}}\toprule #2 \\ \bottomrule\end{tabular*}\par\endgroup}
+\begin{document}\color{navy}\raggedright
+\pagehead{01 / SYSTEM ARCHITECTURE}{Configurable FPGA calculator}
+\textbf{Terasic DE0-Nano} $\cdot$ Cyclone IV E EP4CE22F17C6N $\cdot$ 50 MHz
+
+The laptop accepts a calculation. The FPGA stores the inputs, runs the selected arithmetic circuit and sends back the result. Python displays that result beside an independently computed reference.
+
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm,every node/.style={font=\small\sffamily},box/.style={draw=teal,fill=white,rounded corners=3pt,align=center,minimum height=.85cm,minimum width=4.1cm},link/.style={thick,teal,>=stealth}]
+\fill[navy!6,rounded corners] (0,0) rectangle (15,1.65);
+\node at (1.45,.83){Laptop CPU};
+\node[box] (p) at (5,.83){Python CLI};
+\node[box] (t) at (11,.83){Quartus + Tcl};
+\draw[link,<->](p)--(t);
+\fill[pale,rounded corners](0,-.55) rectangle (15,-6.15);
+\node at (2,-1.27){DE0-Nano board};
+\node[box](u) at (11,-1.27){USB-Blaster};
+\draw[link,<->](t)--node[right]{USB}(u);
+\draw[teal,dashed,rounded corners](.3,-2.1) rectangle (14.7,-5.89);
+\node at (1.5,-2.52){FPGA chip};
+\node[box](m) at (11,-3){JTAG TAP + mailbox};
+\node[box](c) at (5,-3){Command controller};
+\draw[link,<->](u)--node[right]{JTAG}(m);
+\draw[link,<->](m)--(c);
+\foreach \x/\a in {2.8/Multiplier,7.5/Divider,12.2/Matrix engine}{
+\node[box](b) at (\x,-5.1){\a};
+\draw[link,<->](c.south)--(5,-4) -| (b.north);}
+\end{tikzpicture}
+\end{center}
+\sub{Which part does what?}
+\textbf{Laptop CPU.} Executes the Python program, checks input ranges and launches Quartus. The host also calculates the expected answer for comparison.
+
+\textbf{Board.} The onboard USB-Blaster translates USB traffic into JTAG signals. Inside the FPGA, a hardware controller decodes each command. The three arithmetic cores are separate circuits. A request starts the selected one.
+
+\textbf{Configuration.} Loading \texttt{board\_interactive.sof} configures the FPGA. Subsequent operations change register contents through the same cable. After a power cycle, reload the image for this workflow.
+\note{\textbf{Guide map}\quad 2 Input limits \quad 3 CPU and JTAG \quad 4 Multiplication \\5 Division \quad 6 Matrices \quad 7 Timing and area \quad 8 Demo and viva \quad 9--11 Visual lab}
+\src{interactive/rtl/board_interactive.sv}
+\pagehead{02 / INPUT RULES}{What can I enter?}
+Choose \texttt{mul}, \texttt{div} or \texttt{matrix}. For integer operations select a width, type \texttt{signed} or \texttt{unsigned}, then enter A and B as decimal integers. Both operands share the selected width and mode. Fractions are unsupported.
+\sub{Integer limits}
+\tab{rrr}{Bits & Signed range & Unsigned range\\\midrule
+8 & $-128$ to $127$ & $0$ to $255$\\
+16 & $-32{,}768$ to $32{,}767$ & $0$ to $65{,}535$\\
+32 & $-2^{31}$ to $2^{31}-1$ & $0$ to $2^{32}-1$\\
+64 & $-2^{63}$ to $2^{63}-1$ & $0$ to $2^{64}-1$\\
+128 & $-2^{127}$ to $2^{127}-1$ & $0$ to $2^{128}-1$}
+\note{\textbf{Your example}\quad For $-123\div99$, type \texttt{signed} at the mode prompt, then \texttt{-123} at A and \texttt{99} at B. Both fit in signed 8 bits. Even 128-bit unsigned mode has a minimum of zero. Python rejects that entry before sending it.}
+\sub{How one circuit handles five widths}
+The codes 0, 1, 2, 3 and 4 select 8, 16, 32, 64 and 128 bits. The controller stores the code in \texttt{width\_sel}. The integer cores mask off bits above the selected width $N$ and use bit $N-1$ as the sign in signed mode.
+
+For example, the eight bits \texttt{11110011} represent 243 unsigned or $243-256=-13$ signed. The mode tells the circuit how to interpret the same bits. A counter limits the number of iterations to the chosen width.
+
+\textbf{Runtime choices} include operation, integer width, signed mode and matrix size. \textbf{Compile-time choices} include bits per cycle (\texttt{STEPS}) and parallel matrix multipliers (\texttt{LANES}). Changing these parameters requires a new build.
+\sub{Matrix limits}
+Use two square matrices of the same size, $3\times3$, $5\times5$ or $7\times7$. Each element is a signed 16-bit integer from $-32{,}768$ to $32{,}767$. Both matrices can contain arbitrary values in range. Each output element has 35 signed bits.
+\src{interactive/host/dsp_cli.py}
+\pagehead{03 / COMMUNICATION}{How a command reaches the chip}
+\sub{Follow the calculation $-13\times7$}
+\textbf{1. Prepare.} The Python function \texttt{integer\_commands} creates a clear command, a configuration write, eight operand writes, a multiply request and eight result reads. That makes 19 logical commands. Each 128-bit input occupies four 32-bit words, even for a 16-bit calculation.
+
+\textbf{2. Transfer.} Python launches \texttt{quartus\_stp} with \texttt{jtag\_bridge.tcl}. The script finds the \texttt{DSD1} mailbox and writes its 64-bit source register. The USB-Blaster on the board drives the four JTAG signals.
+\tab{ll}{Signal & Purpose\\\midrule
+TCK & Clocks the serial JTAG transfer\\
+TMS & Guides the Test Access Port (TAP) state machine\\
+TDI & Carries incoming bits to the FPGA\\
+TDO & Returns bits to the USB-Blaster}
+\sub{How the FPGA understands the message}
+\tab{ll}{Command bits & Meaning\\\midrule
+63 & Request toggle, changes for each new request\\
+62--44 & Reserved\\
+43--40 & Operation code, e.g. 1 for write, 2 for multiply, 3 for divide\\
+39--32 & Address, e.g. 0--3 for A, 4--7 for B, 8 for configuration\\
+31--0 & Data word}
+\textbf{3. Accept.} Tcl first sets the payload, then toggles the request bit. The controller samples the source through two register stages, waits for settling and captures the command. For signed 16-bit mode, the configuration value is $8+1=9$ because bit 3 selects signed mode and width code 1 selects 16 bits.
+
+\textbf{4. Execute and return.} The controller pulses start, waits for done and acknowledges the request. Tcl reads the 64-bit probe for status and data. Python reconstructs the product from eight words and interprets the signed 256-bit result as $-91$. It compares that value with its own calculation.
+\note{\textbf{Two clocks serve different jobs.} TCK moves bits over JTAG. The 50 MHz board clock advances the calculator's registers every 20 ns.}
+\src{interactive/host/jtag_bridge.tcl, interactive/rtl/dsp_command.sv}
+\pagehead{04 / INTEGER MULTIPLICATION}{Shift and add}
+Binary multiplication adds one shifted copy of A for each set bit in B. The same adder can perform these additions on successive clock edges.
+\sub{Registers to recognize in the RTL}
+\tab{ll}{Name & Role\\\midrule
+\texttt{mcand} & 256-bit multiplicand, shifted left each step\\
+\texttt{mplier} & 128-bit multiplier, shifted right each step\\
+\texttt{acc} & 256-bit running sum, initially zero\\
+\texttt{left} & Number of bits still to process\\
+\texttt{neg} & XOR of the two operand signs}
+\sub{Worked example with signed 8-bit inputs}
+For $-13\times7$, the magnitudes are 13 and 7. Only one operand is negative, so the final product will be negative. Because $7=111_2$, the first three bits each select an addition.
+\tab{rrrrl}{Cycle & A shifted & B before shift & Low bit & Sum after cycle\\\midrule
+1&13&7&1&$0+13=13$\\
+2&26&3&1&$13+26=39$\\
+3&52&1&1&$39+52=91$\\
+4--8&104 onward&0&0&91, held}
+At the final iteration the core uses the updated sum. For a negative result it inverts the 256 bits and adds one, which is two's-complement negation. It stores $-91$ in \texttt{product}, drops \texttt{busy} and pulses \texttt{done}.
+\sub{Why the small number still takes eight cycles}
+The counter follows the selected width. It runs through the remaining zero bits. At 16-bit width the same input takes 16 cycles. A full product of two $N$-bit operands fits within $2N$ bits, so 256 bits accommodate the maximum width.
+\note{\textbf{Hardware trade-off.} With \texttt{STEPS=1}, one multiplier bit is processed per clock. The simulation also exercises 2, 4 and 8 steps. Unrolling more steps lowers the cycle count but can lengthen the logic path within a cycle.}
+\src{rtl/int_multiplier.sv}
+\pagehead{05 / INTEGER DIVISION}{Binary long division}
+The divider works on magnitudes. It brings down the next dividend bit, compares the trial remainder with the divisor, and subtracts when the trial is large enough. This is the compare-before-subtract form of restoring division.
+\[
+ T=2R+b,\qquad
+ (R_{\mathrm{next}},q_{\mathrm{bit}})=
+ \begin{cases}(T-D,1)&T\ge D\\(T,0)&T<D.\end{cases}
+\]
+Here $R$ starts at zero, $b$ is the next dividend bit from the most significant end and $D$ is the divisor magnitude. Each step appends one bit to the quotient.
+\sub{Worked example with $-123\div99$}
+The 8-bit magnitude of 123 is \texttt{01111011}. Read the digits from left to right. The divisor magnitude is 99.
+\tab{rrrrr}{Cycle & Bit & Trial $T$ & Quotient bit & Remainder\\\midrule
+1&0&0&0&0\\2&1&1&0&1\\3&1&3&0&3\\4&1&7&0&7\\
+5&1&15&0&15\\6&0&30&0&30\\7&1&61&0&61\\8&1&123&1&24}
+Only the last trial reaches 99. The quotient magnitude is 1 and the remainder magnitude is 24. On cycle 9 the divider applies the signs. The quotient truncates toward zero and the nonzero remainder takes the dividend's sign.
+\note{\textbf{Check the answer}\qquad $-123=99\times(-1)+(-24)$, with $|{-24}|<99$.\\At 128-bit width, the same calculation takes 129 core cycles.}
+\sub{Why use a final cycle?}
+The divider registers the unsigned results first. A separate clock cycle handles sign correction, shortening the logic that must settle in one cycle. In standalone Quartus builds, worst setup slack improved from $-2.409$ to $+6.175$ ns.
+\textbf{Exceptions.} A zero divisor triggers a dedicated response. The minimum signed integer divided by $-1$ raises overflow because the positive result exceeds the signed range. For 8 bits, $-128/-1=128$ exceeds 127.
+\src{rtl/int_divider.sv}
+\pagehead{06 / MATRIX MULTIPLICATION}{One output element at a time}
+To calculate $C_{ij}$, pair row $i$ of A with column $j$ of B. Multiply matching terms and add them. For dimension $N$, each element needs $N$ products.
+\[
+ A=\begin{pmatrix}1&2&3\\0&1&2\\1&0&1\end{pmatrix},\quad
+ B=\begin{pmatrix}2&1&0\\-1&3&2\\4&0&1\end{pmatrix},\quad
+ C=AB=\begin{pmatrix}12&7&7\\7&3&4\\6&1&1\end{pmatrix}
+\]
+\note{\textbf{First element}\quad $C_{00}=1(2)+2(-1)+3(4)=12$.\\The next element reuses the first row and selects the next column.}
+\sub{What the hardware does}
+\textbf{Load.} The host loads both 49-entry input banks, padding unused positions. The address is $7r+c$ for zero-based row $r$ and column $c$. The second row begins at address 7 for every supported size.
+
+\textbf{Select and register.} The controller uses row, column and inner index $k$ to select $A_{ik}$ and $B_{kj}$. A register stores their magnitudes and the product sign. This separates the memory selection delay from multiplication.
+
+\textbf{Multiply.} The hand-written \texttt{mul\_tree} creates 16 shifted partial products, then adds pairs in four balanced levels. Sign correction gives a signed 32-bit product, captured in \texttt{preg}.
+
+\textbf{Accumulate.} Each product is sign-extended to 35 bits before addition. Three extra bits allow a sum of up to seven products. The accumulator writes the finished dot product to result memory and clears for the next element.
+\sub{Where the cycles go}
+With one lane, each dot product takes $N$ input cycles and two pipeline drain cycles. For $3\times3$, the three inputs enter on cycles 1--3. The last product reaches its register on cycle 4 and the final sum is written on cycle 5.
+\[
+ L=N^2(N+2)\quad\Rightarrow\quad 3^2(3+2)=45\text{ cycles}.
+\]
+The seven-lane variant computes a row in parallel, taking $N(N+2)$ cycles. The deployed calculator uses one lane to save logic.
+\src{rtl/matrix_multiplier.sv, rtl/mul_tree.sv}
+\pagehead{07 / PERFORMANCE}{Latency, timing and FPGA area}
+At 50 MHz each cycle lasts $1/(50\times10^6)=20$ ns. Multiply the cycle count by 20 ns to obtain the time from core acceptance to completion. The following figures are derived from RTL latency for normal operations.
+\tab{rrr}{Width & Multiply, $N$ cycles & Divide, $N+1$ cycles\\\midrule
+8 & 8 / 160 ns & 9 / 180 ns\\16 & 16 / 320 ns & 17 / 340 ns\\
+32 & 32 / 640 ns & 33 / 660 ns\\64 & 64 / 1.28 $\mu$s & 65 / 1.30 $\mu$s\\
+128 & 128 / 2.56 $\mu$s & 129 / 2.58 $\mu$s}
+\tab{rrr}{Matrix & One lane, deployed & Seven lanes, comparison\\\midrule
+$3\times3$ & 45 / 0.90 $\mu$s & 15 / 0.30 $\mu$s\\
+$5\times5$ & 175 / 3.50 $\mu$s & 35 / 0.70 $\mu$s\\
+$7\times7$ & 441 / 8.82 $\mu$s & 63 / 1.26 $\mu$s}
+\sub{Quartus results for the integrated calculator}
+\tab{ll}{Quantity & Reported value\\\midrule
+Logic elements & 10,485 of 22,320 (47\%)\\
+Combinational functions & 8,780 (39\%)\\
+Dedicated logic registers & 5,943 (27\%)\\
+Embedded 9-bit multiplier elements & 0 of 132\\
+Block memory bits / PLLs / physical pins & 0 / 0 / 6\\
+Worst setup / hold slack & $+0.394$ ns / $+0.178$ ns}
+Logic elements can contain both logic and registers, so the two percentages overlap. The design implements arithmetic with logic and stores arrays in fabric. Setup slack measures how early data arrives before its deadline. Hold slack measures how long it stays stable beyond the minimum. Both reported margins are positive. The reserved JTAG data and control ports TDI, TMS and TDO lacked external I/O delay constraints.
+\sub{Why choose one matrix lane?}
+Standalone fits used 4,998 logic elements for one lane and 18,508 for seven. One lane saved 13,510 elements (73\%) while taking seven times as many cycles for $7\times7$. These are separate builds. The integrated figure above includes the controller, mailbox and all three arithmetic cores.
+\src{interactive/quartus/output_board_interactive/board_interactive.fit.summary}
+\pagehead{08 / EVALUATION}{Rehearse the demonstration}
+\sub{1. Connect and program the DE0-Nano}
+Run these commands in your Quartus-enabled Ubuntu terminal. The programming command assumes cable 1 and device 1, as in your JTAG output.
+\begin{small}
+\begin{verbatim}
+cd ~/Documents/DSD/DSP_interactive
+jtagconfig
+cd interactive/quartus
+quartus_pgm -m jtag -c 1 \\
+  -o "p;output_board_interactive/board_interactive.sof@1"
+cd ../..
+python3 interactive/host/dsp_cli.py
+\end{verbatim}
+\end{small}
+Wait for programming success. KEY0 clears the calculator. Use it between transactions. If the CLI reports a missing DSD1 mailbox, check the cable and reload the interactive image.
+\sub{2. Show three calculations}
+\tab{lll}{Menu choice & Enter & Expected result\\\midrule
+\texttt{mul} & 16, signed, $-13$, 7 & Product $-91$\\
+\texttt{div} & 8, signed, $-123$, 99 & Quotient $-1$, remainder $-24$\\
+\texttt{matrix} & 3, matrices on page 6 & First row $12,7,7$}
+The signed multiplication returned $-91$ on the board in the recorded test. The other two examples are rehearsal checks. Show how the returned value compares with Python's reference.
+\sub{3. Explain the evidence}
+\textbf{How do you know where the answer came from?} Follow \texttt{integer()} in the CLI. It reconstructs the product from probe replies. The independent Python expression supplies the expected value. A hardware response is required to report a match.
+
+\textbf{Why does the terminal take longer?} The host starts Quartus, sends commands, waits for acknowledgments and reads back words. The Tcl bridge includes millisecond waits. The core tables exclude this overhead. End-to-end time was not measured.
+
+\textbf{What did simulation cover?} Run \texttt{bash scripts/run\_tests.sh} for 1,490 integer cases across four architectures, 36 matrix cases across two architectures and the 1,435-clock self-test. Run \texttt{bash interactive/run\_tests.sh} for 58,186 simulated mailbox transactions including reset and stable responses.
+\note{\textbf{Evidence base}\quad Project RTL and testbenches, Python and Tcl host code, your Quartus Prime Lite 23.1 fitter and timing logs, and terminal readback.}
+\definecolor{gold}{HTML}{FFDA87}
+\tikzset{unit/.style={draw=teal,rounded corners,fill=pale,minimum height=1cm,minimum width=3cm,align=center,font=\sffamily},flow/.style={->,>=stealth,thick,teal}}
+\pagehead{09 / VISUAL LAB}{What changes on a multiply clock?}
+Open \texttt{FPGA\_Lab.html} in a browser. Select Multiplier and press Step twice. The drawings show the second clock of $-13\times7$ with 8-bit inputs. The model displays magnitudes until the signed answer is ready.
+\sub{Figure 1. The low bit controls the addition}
+\begin{center}
+\begin{tikzpicture}
+\node[unit](a) at (2,0){Shifted A\\26};
+\node[unit](b) at (7,0){B before shift\\$0000001\mathbf{1}$};
+\node[unit](c) at (12,0){Old sum\\13};
+\node[unit,fill=gold](m) at (4,-2){Choose 26 or 0};
+\node[unit](d) at (9,-2){Adder};
+\node[unit](e) at (9,-4){Sum register\\39};
+\draw[flow](a) |- (m);
+\draw[flow](b) -- node[right]{bit 0 is 1} (m);
+\draw[flow](m)--node[above]{26}(d);
+\draw[flow](c)|-(d);
+\draw[flow](d)--node[right]{clock edge}(e);
+\end{tikzpicture}
+\end{center}
+The shifted multiplicand doubles each clock and the multiplier halves, discarding its low bit. The old sum feeds the adder again on the next clock.
+\sub{Figure 2. Why shifting creates the right weights}
+\begin{center}
+\begin{tikzpicture}[x=.9cm,y=.9cm]
+\foreach \y/\bits/\labeltext in {0/00001101/{13 times 1},1/00011010/{13 times 2},2/00110100/{13 times 4},3/01011011/{Sum = 91}}{
+\node[anchor=east] at (-.4,-\y){\labeltext};
+\foreach \j in {1,...,8}{
+\pgfmathtruncatemacro{\v}{mod(floor(\y==0?13/2^(8-\j):(\y==1?26/2^(8-\j):(\y==2?52/2^(8-\j):91/2^(8-\j)))),2)}
+\ifnum\v=1 \def\shadebit{gold}\else\def\shadebit{pale}\fi
+\node[fill=\shadebit,minimum size=.72cm] at (\j-1,-\y){\v};}}
+\draw[teal,thick] (-.5,-2.5)--(7.5,-2.5);
+\end{tikzpicture}
+\end{center}
+Only the low eight bits are drawn. The hardware uses a 256-bit sum. The remaining five multiplier bits are zero. On clock 8 the core negates 91 to give $-91$.
+\note{\textbf{Try it.} Change B to 5 and click Load inputs. Predict clock 2. Since $5=101_2$, clock 2 skips 26. Clock 3 adds 52 to 13. The signed result is $-65$.}
+\src{rtl/int_multiplier.sv}
+\pagehead{10 / VISUAL LAB}{How does a quotient bit appear?}
+Select Divider in the lab. Use $-123\div99$ and move the slider to cycle 7. The accumulator holds 61 and there is one dividend bit left.
+\sub{Figure 3. Bring down one bit}
+\begin{center}
+\begin{tikzpicture}
+\foreach \i/\b in {0/0,1/1,2/1,3/1,4/1,5/0,6/1,7/1}{
+\node[fill=pale,minimum size=.9cm] at (\i,0){\b};}
+\node[fill=gold,minimum size=.9cm] at (7,0){1};
+\draw[flow](-.4,.8)--node[above]{Read from the most significant bit}(7.4,.8);
+\node[unit](r) at (2,-2){$61\times 2=122$};
+\node[unit](v) at (7,-2){$122+1=123$};
+\draw[flow](7,-.5)--(v);\draw[flow](r)--(v);
+\end{tikzpicture}
+\end{center}
+Shifting the previous remainder left opens a zero position at the right. Inserting the incoming 1 gives the trial remainder 123.
+\sub{Figure 4. Compare and choose}
+\begin{center}
+\begin{tikzpicture}
+\node[unit](test) at (6,0){Is $T\geq99$?};
+\node[unit](no) at (2.5,-2){Keep $T$\\Append 0};
+\node[unit,fill=gold](yes) at (9.5,-2){Subtract 99\\Append 1};
+\draw[flow](test)-|node[above,pos=.28]{No}(no);
+\draw[flow](test)-|node[above,pos=.28]{Yes}(yes);
+\node[unit](l) at (2.5,-4){Cycle 7\\$R=61,\ Q=0$};
+\node[unit,fill=gold](h) at (9.5,-4){Cycle 8\\$R=24,\ Q=1$};
+\draw[flow](no)--(l);\draw[flow](yes)--(h);
+\end{tikzpicture}
+\end{center}
+\textbf{Cycle 9.} The final stage reads the registered magnitudes and applies signs. The quotient sign follows the XOR of the input signs. The remainder follows the dividend. Here both outputs are negative.
+\note{\textbf{Try it.} Change the divisor to $-99$. The quotient becomes $+1$ while the remainder stays $-24$. Check that $(-99)(1)-24=-123$.}
+\src{rtl/int_divider.sv}
+\pagehead{11 / VISUAL LAB}{Follow one matrix element}
+Select Matrix multiplier. Choose the first cell of C and step through five clocks. Each pair of matching entries contributes one product.
+\sub{Figure 5. Row 0 meets column 0}
+\begin{center}
+\begin{tikzpicture}[x=.95cm,y=.95cm]
+\foreach \x/\name/\vals in {0/A/{1,2,3,0,1,2,1,0,1},5/B/{2,1,0,-1,3,2,4,0,1},10/C/{12,7,7,7,3,4,6,1,1}}{
+\node at (\x+1,1){$\name$};
+\foreach \v [count=\i from 0] in \vals{
+\pgfmathtruncatemacro{\r}{floor(\i/3)}
+\pgfmathtruncatemacro{\c}{mod(\i,3)}
+\pgfmathtruncatemacro{\lit}{(\x==0 && \r==0)||(\x==5 && \c==0)||(\x==10 && \i==0)}
+\ifnum\lit=1\def\bg{gold}\else\def\bg{pale}\fi
+\node[fill=\bg,minimum size=.84cm] at (\x+\c,-\r){$\v$};}}
+\node at (3.5,-1){$\times$};\node at (8.5,-1){$=$};
+\end{tikzpicture}
+\end{center}
+\[C_{00}=\underbrace{1\times2}_{P_0=2}+\underbrace{2\times(-1)}_{P_1=-2}+\underbrace{3\times4}_{P_2=12}=12\]
+\sub{Figure 6. Three stages overlap}
+\begin{center}
+\begin{tikzpicture}[x=2cm,y=1.08cm]
+\foreach \x in {1,...,5}{\node at (\x,0){Clock \x};}
+\foreach \y/\name in {1/Select,2/Multiply,3/Accumulate}{
+\node[anchor=east] at (.4,-\y){\name};
+\foreach \x in {1,...,5}{\node[fill=navy!5,minimum width=1.9cm,minimum height=.95cm] at (\x,-\y){--};}}
+\foreach \x/\col/\p/\s in {1/pale/2/2,2/gold/-2/0,3/teal!25/12/12}{
+\pgfmathtruncatemacro{\k}{\x-1}
+\foreach \y/\v in {1/{k=\k},2/{\p},3/{\s}}{
+\node[fill=\col,minimum width=1.9cm,minimum height=.95cm] at (\x+\y-1,-\y){$\v$};}}
+\end{tikzpicture}
+\end{center}
+Follow a colour diagonally. The middle pair enters on clock 2, produces $-2$ on clock 3 and changes the sum from 2 to 0 on clock 4. The bottom row shows running sums. Clock 5 writes 12 into C.
+\note{\textbf{Try it.} Select the second cell of C. The row stays fixed while the column changes. Predict $1(1)+2(3)+3(0)=7$. The first row takes 15 clocks with one lane. All three rows take 45 clocks.}
+\src{rtl/matrix_multiplier.sv, rtl/mul_tree.sv}
+\end{document}
