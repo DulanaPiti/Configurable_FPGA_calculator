@@ -4,6 +4,29 @@ Configurable-width integer multiplication and division, and signed matrix multip
 
 The repository contains an automatic board self-test project and an interactive project. The interactive application accepts operands on a computer, sends them to the FPGA over JTAG, reads the hardware results, and compares them with independently calculated software references.
 
+## Learn the hardware in Quartus
+
+The [27-page guide](docs/FPGA_Guide.pdf) includes clock-by-clock examples (pp. 4–16), the SystemVerilog hierarchy and a terminal-to-register width change (pp. 17–19), a Quartus desktop walkthrough (pp. 20–25), and a comparison with a systolic array (p. 26).
+
+From the repository root, open the interactive project in Quartus Prime Lite 23.1 on Ubuntu.
+
+```bash
+cd DSP_interactive/interactive/quartus
+quartus board_interactive.qpf
+```
+
+Use **Processing → Start → Start Analysis & Elaboration**, then **Tools → Netlist Viewers → RTL Viewer**. Expand `controller` to find `mul`, `div` and `mat`. For post-fit timing, run **Processing → Start Compilation** first, or use the shell below from the same Quartus directory.
+
+```bash
+quartus_sh --flow compile board_interactive > build.log 2>&1 &&
+quartus_sta board_interactive -c board_interactive > timing.log 2>&1 &&
+quartus_sta -t inspect_interactive.tcl
+grep -E 'Worst-case.*slack|Critical Warning|Error' timing.log
+cat output_board_interactive/board_interactive.fit.summary
+```
+
+The [timing script](DSP_interactive/interactive/quartus/inspect_interactive.tcl) writes `interactive_setup.txt` and `interactive_hold.txt` for the slow 1200 mV, 85 °C clock-to-clock paths. Use the full multi-corner report in `output_board_interactive/board_interactive.sta.rpt` for overall timing. The script needs a successful fit.
+
 ## Explore the arithmetic offline
 
 Open the [illustrated guide](docs/FPGA_Guide.pdf) alongside the [interactive lab](docs/FPGA_Lab.html). On GitHub, open the HTML file and choose **Download raw file**, then open the saved file in Chrome or Firefox. If you cloned the repository, open `docs/FPGA_Lab.html` directly.

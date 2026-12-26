@@ -11,11 +11,13 @@
 \fancyfoot[R]{\sffamily\thepage}
 \setlength{\parindent}{0pt}\setlength{\parskip}{6pt}
 \renewcommand{\arraystretch}{1.22}\linespread{1.07}
-\newcommand{\pagehead}[2]{\clearpage{\sffamily\bfseries\color{teal}#1\par}{\sffamily\bfseries\huge #2\par}\medskip}
+\newcommand{\pagehead}[2]{\clearpage\pdfbookmark[1]{#2}{pg\thepage}{\sffamily\bfseries\color{teal}#1\par}{\sffamily\bfseries\huge #2\par}\medskip}
 \newcommand{\sub}[1]{\par\medskip{\sffamily\bfseries\large\color{teal}#1\par}}
 \newcommand{\note}[1]{\par\medskip\begingroup\setlength{\fboxsep}{10pt}\colorbox{pale}{\parbox{\dimexpr\linewidth-20pt}{#1}}\endgroup\par}
 \newcommand{\src}[1]{\vfill{\small\sffamily\color{teal}Code to open\quad\texttt{\detokenize{#1}}\par}}
 \newcommand{\tab}[2]{\par\begingroup\small\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}#1@{}}\toprule #2 \\ \bottomrule\end{tabular*}\par\endgroup}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={Configurable FPGA calculator | RTL and Quartus lab},pdfauthor={Dulana Pitiwaduge}}
 \begin{document}\color{navy}\raggedright
 \pagehead{01 / SYSTEM ARCHITECTURE}{Configurable FPGA calculator}
 \textbf{Terasic DE0-Nano} $\cdot$ Cyclone IV E EP4CE22F17C6N $\cdot$ 50 MHz
@@ -50,7 +52,8 @@ The laptop accepts a calculation. The FPGA stores the inputs, runs the selected 
 \textbf{Board.} The onboard USB-Blaster translates USB traffic into JTAG signals. Inside the FPGA, a hardware controller decodes each command. The three arithmetic cores are separate circuits. A request starts the selected one.
 
 \textbf{Configuration.} Loading \texttt{board\_interactive.sof} configures the FPGA. Subsequent operations change register contents through the same cable. After a power cycle, reload the image for this workflow.
-\note{\textbf{Guide map}\quad 2 Input limits \quad 3 CPU and JTAG \quad 4 Multiplication \\5 Division \quad 6 Matrices \quad 7 Timing and area \quad 8 Demo and viva \quad 9--11 Visual lab}
+\note{\textbf{Guide map}\quad 2 Input limits \quad 3 CPU and JTAG \quad 4 Multiplication \\5 Division \quad 6 Matrices \quad 7 Timing and area \quad 8 Demo and viva \quad 9--11 Visual lab\\12--16 Clock and datapaths \quad 17--19 Files and commands \quad 20--25 Quartus}
+\textbf{Start here if you used the shell.} Open the project on page 20. Match the hierarchy to page 17, then trace the width change on pages 18--19. Page 26 compares the matrix lane with a systolic array. Page 27 gives a demonstration checklist.
 \src{interactive/rtl/board_interactive.sv}
 \pagehead{02 / INPUT RULES}{What can I enter?}
 Choose \texttt{mul}, \texttt{div} or \texttt{matrix}. For integer operations select a width, type \texttt{signed} or \texttt{unsigned}, then enter A and B as decimal integers. Both operands share the selected width and mode. Fractions are unsupported.
@@ -209,7 +212,7 @@ The signed multiplication returned $-91$ on the board in the recorded test. The 
 \definecolor{gold}{HTML}{FFDA87}
 \tikzset{unit/.style={draw=teal,rounded corners,fill=pale,minimum height=1cm,minimum width=3cm,align=center,font=\sffamily},flow/.style={->,>=stealth,thick,teal}}
 \pagehead{09 / VISUAL LAB}{What changes on a multiply clock?}
-Open \texttt{FPGA\_Lab.html} in a browser. Select Multiplier and press Step twice. The drawings show the second clock of $-13\times7$ with 8-bit inputs. The model displays magnitudes until the signed answer is ready.
+Open \texttt{FPGA\_Lab.html} in a browser. Select Multiplier and press Step twice. The drawings show the second clock of $-13\times7$ with 8-bit inputs. The sum stays positive until sign correction.
 \sub{Figure 1. The low bit controls the addition}
 \begin{center}
 \begin{tikzpicture}
@@ -220,7 +223,7 @@ Open \texttt{FPGA\_Lab.html} in a browser. Select Multiplier and press Step twic
 \node[unit](d) at (9,-2){Adder};
 \node[unit](e) at (9,-4){Sum register\\39};
 \draw[flow](a) |- (m);
-\draw[flow](b) -- node[right]{bit 0 is 1} (m);
+\draw[flow](b.south) -- node[right,font=\footnotesize]{bit 0 is 1} (m.north east);
 \draw[flow](m)--node[above]{26}(d);
 \draw[flow](c)|-(d);
 \draw[flow](d)--node[right]{clock edge}(e);
@@ -306,4 +309,407 @@ Select Matrix multiplier. Choose the first cell of C and step through five clock
 Follow a colour diagonally. The middle pair enters on clock 2, produces $-2$ on clock 3 and changes the sum from 2 to 0 on clock 4. The bottom row shows running sums. Clock 5 writes 12 into C.
 \note{\textbf{Try it.} Select the second cell of C. The row stays fixed while the column changes. Predict $1(1)+2(3)+3(0)=7$. The first row takes 15 clocks with one lane. All three rows take 45 clocks.}
 \src{rtl/matrix_multiplier.sv, rtl/mul_tree.sv}
+\newcommand{\menu}[1]{\textsf{\color{teal}\bfseries #1}}
+\newcommand{\arr}{\,$\rightarrow$\,}
+\tikzset{block/.style={draw=teal,rounded corners=3pt,minimum height=1.12cm,minimum width=3.65cm,fill=pale,align=center,font=\small\sffamily},route/.style={->,>=stealth,line width=1pt,teal},desc/.style={font=\footnotesize\sffamily,fill=white,inner sep=2pt}}
+\newcommand{\triple}[3]{\begin{center}\begin{tikzpicture}
+\node[block](a) at (0,0){#1};\node[block,fill=gold!55](b) at (5.4,0){#2};\node[block](c) at (10.8,0){#3};
+\draw[route](a)--(b);\draw[route](b)--(c);
+\end{tikzpicture}\end{center}}
+\pagehead{12 / HOW TO READ RTL}{What happens on a clock edge?}
+Imagine pressing Step in the lab. It advances the model by one rising edge of the 50 MHz clock. In hardware the clock runs continuously, even when the calculator is idle. The controller decides which registers may change.
+\sub{Read this diagram from left to right}
+\triple{Registers now\\$acc=13,\ mcand=26$}{Combinational logic\\$13+26=39$}{Registers after edge\\$acc=39$}
+\textbf{Registers} hold bits between clock edges. An \textbf{adder} continuously responds to its inputs. A \textbf{multiplexer} selects one of several inputs. As the registers change, the adder and selectors take time to settle. Their final values must be ready before the following edge.
+\sub{Two lines that explain most of the project}
+\begin{verbatim}
+if (mplier_next[0]) acc_next = acc_next + mcand_next;
+acc <= acc_next;
+\end{verbatim}
+These are excerpts from different blocks. The first belongs to \texttt{always\_comb}. It builds a candidate sum with blocking assignment ($=$). The second belongs to \texttt{always\_ff}. It captures that candidate at the clock edge with nonblocking assignment ($\mathtt{<=}$). Other registers updated at that edge still read the old \texttt{acc}.
+\sub{Who decides when to start and stop?}
+\begin{center}
+\begin{tikzpicture}[x=1.65cm,y=.76cm,font=\small\sffamily]
+\foreach \x/\s in {0/Accept,1/1,2/2,3/{...},4/7,5/8,6/9}{
+\draw[navy!20,dashed](\x,.25)--(\x,-4.4);\node at (\x,.65){\s};}
+\foreach \y/\s in {-1/start,-2.4/busy,-3.8/done}{\node[anchor=east] at (-.7,\y+.3){\s};}
+\draw[teal,very thick](-.6,-1)--(-.4,-1)--(-.4,-.4)--(.35,-.4)--(.35,-1)--(6.5,-1);
+\draw[teal,very thick](-.6,-2.4)--(0,-2.4)--(0,-1.8)--(5,-1.8)--(5,-2.4)--(6.5,-2.4);
+\draw[teal,very thick](-.6,-3.8)--(5,-3.8)--(5,-3.2)--(6,-3.2)--(6,-3.8)--(6.5,-3.8);
+\end{tikzpicture}
+\end{center}
+For an 8-bit multiply the acceptance edge loads the inputs. Eight later edges process the eight bits. At edge 8 the result becomes valid and \texttt{done} pulses for one cycle. The controller can retain the result long after this pulse.
+\note{\textbf{Try reading the RTL.} Look for the assignments inside reset, start and busy branches. Ask which value is stored now, which expression computes the next value, and what enables the write.}
+\src{DSP_interactive/rtl/int_multiplier.sv}
+\pagehead{13 / MULTIPLIER DATAPATH}{Why shift in opposite directions?}
+On paper, $13\times5=13(4+1)$. In binary, $5=00000101_2$. Each 1 selects a place value. Moving B right exposes each choice at bit 0. Moving A left doubles the contribution available at that same step.
+\sub{Clock 2 of $-13\times5$ illustrates a skipped addition}
+\begin{center}
+\begin{tikzpicture}
+\node[block](a) at (0,0){mcand\\26};
+\node[block](b) at (5,0){mplier\\00000010};
+\node[block](c) at (10,0){acc\\13};
+\node[block,fill=gold](m) at (0,-2.2){Choose 26 or 0\\Selected value = 0};
+\node[block](s) at (10,-2.2){Adder\\$13+0=13$};
+\node[block](d) at (0,-4.6){Next mcand\\$26\ll 1=52$};
+\node[block](e) at (5,-4.6){Next mplier\\$2\gg 1=1$};
+\node[block](f) at (10,-4.6){Next acc\\13};
+\draw[route](a)--(m);\draw[route](b.south)--(5,-1.15)-|node[desc,pos=.23]{bit 0 = 0} (2.35,-2.2)--(m.east);
+\draw[route](m)--node[desc,pos=.44]{add zero}(s);\draw[route](c)--(s);\draw[route](s)--(f);
+\draw[route](a.west)--(-2.28,0)|-(d.west);
+\draw[teal,thick](b.east)--(7.25,0)--(7.25,-1.9);
+\draw[teal,thick] (7.25,-1.9) arc[start angle=90,end angle=-90,radius=.3];
+\draw[route](7.25,-2.5)--(7.25,-4.6)--(e.east);
+\end{tikzpicture}
+\end{center}
+\tab{rrrrr}{Clock & A before & B before & Added & Sum after\\\midrule
+1&13&5&13&13\\2&26&2&0&13\\3&52&1&52&65\\4--8&104 onward&0&0&65}
+\sub{How can you check a partial result?}
+At any step, the original magnitude equals the sum already collected plus the remaining multiplication. After clock 2 this gives
+\[\underbrace{13}_{acc}+\underbrace{52}_{mcand}\times\underbrace{1}_{mplier}=65.\]
+The check is a mathematical identity. The hardware only shifts and conditionally adds. It does not need a second multiplier to check itself.
+\sub{What changes if you select 16 bits?}
+The values $-13$ and 5 still produce $-65$. The sign bit moves from bit 7 to bit 15 and the counter loads 16. The same physical adder is reused. With \texttt{STEPS=1}, the core needs 320 ns instead of 160 ns.
+\note{\textbf{Why use acc\_next for the output?} Try unsigned $1\times128$ in 8 bits. Only the last bit selects an addition. Reading the old sum on clock 8 would return zero. Capturing the new sum returns 128.}
+\src{DSP_interactive/rtl/int_multiplier.sv}
+\pagehead{14 / DIVIDER DATAPATH}{One register does two jobs}
+Try unsigned $13\div3$ in 8 bits. This example sets two quotient bits. The register \texttt{q} starts with the dividend. Each step takes its top bit, shifts the other bits left, and fills the newly opened low bit with a quotient decision.
+\sub{Where does the dividend go?}
+\begin{center}
+\begin{tikzpicture}[x=1.06cm,y=1.02cm,font=\small\sffamily]
+\foreach \line/\t/\bits/\r in {0/0/{0,0,0,0,1,1,0,1}/0,1/4/{1,1,0,1,0,0,0,0}/0,2/5/{1,0,1,0,0,0,0,0}/1,3/6/{0,1,0,0,0,0,0,1}/0,4/7/{1,0,0,0,0,0,1,0}/0,5/8/{0,0,0,0,0,1,0,0}/1}{
+\node[anchor=east] at (-.7,-\line){Clock \t};
+\foreach \v [count=\i from 0] in \bits{
+\ifnum\i<\numexpr8-\t\relax\def\col{pale}\else\def\col{gold}\fi
+\node[fill=\col,minimum width=.96cm,minimum height=.82cm] at (\i,-\line){\texttt{\v}};}
+\node at (8.6,-\line){$R=\r$};}
+\node[fill=pale] at (1,-6){Unread dividend};\node[fill=gold] at (5.8,-6){Quotient bits so far};
+\end{tikzpicture}
+\end{center}
+Clocks 1--4 bring down the four leading zeros. At clock 5 the trial is 1. At clock 6 the next bit is also 1, so the trial reaches the divisor.
+\triple{Previous remainder 1\\Incoming bit 1}{Trial $2(1)+1=3$\\$3\geq3$}{Subtract 3\\$R=0$, append 1}
+At clock 7 the incoming zero gives a trial of zero. At clock 8 the incoming one gives a trial of one. Neither reaches 3. The final eight bits are \texttt{00000100}, or 4. The ninth clock commits $Q=4$ and $R=1$. Verify $13=3(4)+1$.
+\sub{Why is one subtraction enough?}
+Before each step $0\le R<D$. The next trial is at most $2(D-1)+1=2D-1$. Subtracting $D$ once, if necessary, always brings the remainder below $D$ again.
+\note{\textbf{Signed division.} Repeat with $-13$ and 3. The magnitude trace is unchanged. The final cycle produces $-4$ and $-1$. Python's floor division gives $-5$ for this pair, so check the FPGA using truncation toward zero.}
+\src{DSP_interactive/rtl/int_divider.sv}
+\pagehead{15 / MATRIX DATAPATH}{Memory addresses to dot products}
+Choose the second output in the first row of the page 6 example. Change only the output column from 0 to 1. A still reads along row 0. B now reads down column 1, so its address increases by seven each step.
+\sub{The active area of each 49-entry input bank}
+\begin{center}
+\begin{tikzpicture}[x=.93cm,y=.9cm,font=\small\sffamily]
+\foreach \x/\name in {0/A,9/B}{
+\node at (\x+3,1){Bank \name\quad addresses};
+\foreach \r in {0,1,2}{\foreach \c in {0,...,6}{
+\pgfmathtruncatemacro{\addr}{7*\r+\c}
+\def\col{navy!6}
+\ifnum\c<3\def\col{pale}\ifnum\x=0\ifnum\r=0\def\col{gold}\fi\else\ifnum\c=1\def\col{gold}\fi\fi\fi
+\node[fill=\col,minimum size=.82cm] at (\x+\c,-\r){\addr};}}}
+\end{tikzpicture}
+\end{center}
+Gold marks reads for $C_{01}$. Grey slots are padding. Rows 3 through 6 are omitted. These numbers are addresses, not the values stored there.
+\tab{rllrr}{$k$ & A address and data & B address and data & Product & Sum\\\midrule
+0 & $0\to1$ & $1\to1$ & 1 & 1\\
+1 & $1\to2$ & $8\to3$ & 6 & 7\\
+2 & $2\to3$ & $15\to0$ & 0 & 7}
+\sub{Follow a pair through one physical lane}
+\triple{Input registers\\$|2|, |3|$, sign 0}{Product register\\$preg=6$}{35-bit adder\\$1+6=7$}
+These stages operate on successive pairs at the same time. The last addition writes \texttt{mem\_c[1]} and clears the accumulator. A single lane then moves to the next output. See page 11 for the overlapping clock schedule.
+\sub{Why the controller loads 49 entries even for size 3}
+The command controller tracks which locations of each bank have been written. It checks both loaded masks before starting. The host supplies padding so that all locations are accounted for. The arithmetic core only uses the selected square.
+\note{\textbf{Address exercise.} For $C_{12}$, A reads 7, 8, 9 and B reads 2, 9, 16. The result goes to address $7(1)+2=9$ in bank C. The equal address numbers in different banks refer to separate storage.}
+\src{DSP_interactive/rtl/matrix_multiplier.sv}
+\pagehead{16 / MATRIX ARITHMETIC}{Inside the parallel multiplier}
+The matrix lane has its own multiplier. The integer core reuses an adder over time. The matrix lane creates shifted partial products together and combines them with a tree. This lets it accept another pair on the following clock.
+\sub{A four-bit version of the same tree}
+Take $A=5$ and $B=11=1011_2$. Each bit of B selects a shifted copy of A or zero. Here the four leaves are ordered from bit 0 to bit 3.
+\begin{center}
+\begin{tikzpicture}[b/.style={block,minimum width=3.1cm}]
+\foreach \x/\i/\v in {0/0/5,4/1/10,8/2/0,12/3/40}{
+\node[b](n\i) at (\x,0){Bit \i\\$\v$};}
+\node[b](l) at (2,-2){$5+10=15$};\node[b](r) at (10,-2){$0+40=40$};
+\node[b,fill=gold](p) at (6,-4){$15+40=55$};
+\draw[route](n0)--(l);\draw[route](n1)--(l);\draw[route](n2)--(r);\draw[route](n3)--(r);
+\draw[route](l)--(p);\draw[route](r)--(p);
+\end{tikzpicture}
+\end{center}
+The deployed 16-bit tree reduces 16 leaves to 8, then 4, 2 and 1. These four adder levels are combinational. They settle inside one multiply stage. They do not consume four separate clocks.
+\sub{Signs and storage widths}
+The input registers hold magnitudes and a sign flag. For $-5\times11$ the tree produces 55. The sign flag selects the two's-complement form of $-55$. A signed 32-bit product is extended by copying its sign bit three times before the 35-bit addition. That keeps a negative term negative.
+\sub{Why insert registers before the tree?}
+Originally a path from \texttt{k[0]} through operand selection and arithmetic to \texttt{preg[0][30]} missed setup by 2.288 ns. Registering the inputs separated memory selection from multiplication. The pipelined seven-lane build had $+3.064$ ns worst setup slack. The one-lane build had $+6.070$ ns.
+\note{\textbf{Cost of the change.} A dot product grew from $N+1$ to $N+2$ clocks. More cycles per result bought enough time for the logic between successive registers to settle at 50 MHz.}
+\src{DSP_interactive/rtl/mul_tree.sv}
+\pagehead{17 / PROJECT MAP}{Which file builds which circuit?}
+All paths below start in \texttt{DSP\_interactive/}. This is the version that accepts arbitrary inputs. The earlier \texttt{DSP\_individual/} directory has its own copies of the arithmetic files. Editing those copies will not change this build.
+\begin{center}
+\begin{tikzpicture}
+\node[block,minimum width=6cm](top) at (5,0){board\_interactive\\Clock, reset, LEDs and JTAG interface};
+\node[block](ip) at (0,-2){jtag\_mailbox\\Vendor IP};
+\node[block,fill=gold](cmd) at (7.5,-2){controller\\dsp\_command};
+\draw[route](top.south)--(5,-.9)-|(ip);\draw[route](top.south)--(5,-.9)-|(cmd);
+\foreach \x/\s/\name in {0/mul/int\_multiplier,5/div/int\_divider,10/mat/matrix\_multiplier}{
+\node[block](\s) at (\x,-4){\s\\\name};\draw[route](cmd.south)--(7.5,-3)-|(\s);}
+\node[block](tree) at (10,-5.9){mult\\mul\_tree};\draw[route](mat)--(tree);
+\node[align=left,font=\small\sffamily] at (2.4,-5.9){Arrows show which module contains each instance.\\The mailbox and controller exchange data on page 19.};
+\end{tikzpicture}
+\end{center}
+\sub{Six SystemVerilog files in the interactive build}
+Under \texttt{interactive/rtl/}, \texttt{board\_interactive.sv} is the physical top level. It synchronizes reset release, counts clocks for the heartbeat and connects the source/probe IP to \texttt{dsp\_command.sv}. That controller decodes messages, stores operands, launches one engine and selects the requested result word.
+
+Under \texttt{rtl/}, \texttt{int\_multiplier.sv} implements iterative shift-and-add (pp. 4, 9, 13). \texttt{int\_divider.sv} implements restoring division with a comparison before subtraction (pp. 5, 10, 14). \texttt{matrix\_multiplier.sv} schedules memory reads, products and sums (pp. 6, 11, 15). \texttt{mul\_tree.sv} is its unsigned combinational product circuit (p. 16).
+\sub{Other files you will meet}
+\texttt{rtl/board\_selftest.sv} is a separate top level with fixed test values. In \texttt{tb/}, \texttt{tb\_integer.sv} checks four step counts, \texttt{tb\_matrix.sv} checks results and latency for two lane counts, and \texttt{tb\_board.sv} waits for the self-test. \texttt{interactive/tb/tb\_command.sv} exercises mailbox transactions and reset. These testbenches run on the computer.
+\src{interactive/quartus/create_interactive.tcl}
+\pagehead{18 / RUNTIME CONFIGURATION}{What changes when I type 16?}
+The FPGA already contains the widest circuit. Typing a width selects how much of each input is meaningful and how many iterations to run. The FPGA configuration image stays loaded throughout.
+\sub{1. The CPU encodes your selection}
+\begin{verbatim}
+python3 interactive/host/dsp_cli.py mul --width 16 -- -13 7
+\end{verbatim}
+In \texttt{integer\_commands()}, Python validates both values and finds the position of 16 in the list $[8,16,32,64,128]$. It combines index 1 with the signed flag in bit 3. Opcode 1 means write. Address 8 selects the configuration register.
+\begin{center}
+\begin{tikzpicture}[font=\small\sffamily]
+\foreach \x/\w/\labeltext/\v/\col in {0/4/{5:4 matrix size}/00/pale,4/3.8/{3 signed}/1/gold,7.8/5/{2:0 width code}/001/pale}{
+\fill[\col](\x,0)rectangle(\x+\w-.08,1.35);
+\node at (\x+.5*\w,.98){\labeltext};\node at (\x+.5*\w,.39){\large\texttt{\v}};}
+\end{tikzpicture}
+\end{center}
+The low six bits are \texttt{001001}, decimal 9. The remaining data bits are zero. The FPGA controller takes the low three bits into \texttt{width\_sel} and bit 3 into \texttt{signed\_mode}. Page 19 follows this write across the cable.
+\sub{2. A start pulse makes the selection take effect}
+\tab{lrrrr}{Signed width & Code & Config & Sign bit & Steps\\\midrule
+8&000&8&7&8\\16&001&9&15&16\\32&010&10&31&32\\64&011&11&63&64\\128&100&12&127&128}
+For unsigned mode the configuration word is just the width code's numerical value. Both input buses still have 128 wires. A mask of $2^N-1$ keeps the low $N$ bits. For $-13$, those bits are \texttt{F3} at 8 bits or \texttt{FFF3} at 16 bits. Invert and add one within either width to get magnitude 13.
+\sub{3. The circuits reuse the same hardware}
+The multiplier loads \texttt{left} with 16 and the two magnitudes into shift registers. The divider also saves the width in \texttt{wn}, so it brings down bit 15 first. A normal divide adds one final clock. With 16 selected, multiply takes 16 clocks and divide takes 17.
+\note{\textbf{A different kind of change.} Changing \texttt{STEPS}, \texttt{LANES} or element width \texttt{E} alters generated hardware. Recompile and reprogram. Changing matrix size uses configuration bits 5:4, with codes 0, 1, 2 for sizes 3, 5, 7.}
+\src{interactive/host/dsp_cli.py}
+\pagehead{19 / HOST TO HARDWARE}{Follow one write over JTAG}
+The USB cable carries both programming traffic and calculator commands. First the Programmer loads the circuit. Later the Python application exchanges messages with a small register interface inside that running circuit.
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=.94cm,font=\small\sffamily]
+\foreach \x/\name in {0/{Python CPU},4.3/{Quartus Tcl},8.6/{DSD1 mailbox},13/{Controller}}{
+\node[fill=pale,minimum width=3.1cm,minimum height=.8cm] at (\x,0){\name};
+\draw[navy!35,dashed](\x,-.45)--(\x,-6.7);}
+\foreach \a/\b/\y/\s in {0/4.3/1.1/{63-bit payload},4.3/8.6/2/{Stage data via JTAG},4.3/8.6/3/{Toggle request},8.6/13/3.9/{Sample and capture},13/8.6/4.8/{Status and ack},8.6/4.3/5.7/{Read probe},4.3/0/6.6/{Tagged reply}}{
+\draw[route](\a,-\y)--node[above,font=\footnotesize\sffamily]{\s}(\b,-\y);}
+\node[anchor=east,teal] at (4.15,-2.45){Wait at least 1 ms};
+\node[anchor=east,teal] at (12.9,-4.1){};
+\end{tikzpicture}
+\end{center}
+\textbf{Read downward.} Tcl drives the source through Quartus and the onboard USB-Blaster. It writes the same data twice, first with the existing request bit and then with that bit inverted. The changed bit distinguishes a new command even when two consecutive payloads are identical.
+\sub{Why does the receiver wait?}
+JTAG and the 50 MHz clock are independent. The controller samples into \texttt{source\_meta} and \texttt{source\_sync}. When the toggle differs from \texttt{ack}, it passes through \texttt{SETTLE}, \texttt{CAPTURE} and \texttt{EXECUTE}. Holding the whole word steady through acknowledgement is crucial. Separate synchronizers alone cannot guarantee a coherent multi-bit word.
+\sub{What reaches the terminal?}
+A configuration write ends after storing the fields. An execute request waits in \texttt{WAIT\_M}, \texttt{WAIT\_D} or \texttt{WAIT\_X} for a done pulse. In \texttt{FINISH} the controller copies the pending toggle to \texttt{ack}. Subsequent opcode 7 reads fetch the answer.
+\tab{ll}{Read address & Returned value\\\midrule
+0--7 & Eight 32-bit product words, low word first\\
+8--11 and 12--15 & Four quotient words and four remainder words\\
+$32+7r+c$ & One signed 35-bit matrix result}
+\src{interactive/host/jtag_bridge.tcl}
+\pagehead{20 / QUARTUS LAB 1}{Open the project you already built}
+Use Quartus Prime Lite 23.1 on Ubuntu. You can follow the design and report inspection steps without a connected board. Choose the directory containing the interactive project, since there is also a separate \texttt{quartus/} folder for the standalone builds.
+\sub{Open your original working folder}
+\begin{small}\begin{verbatim}
+cd ~/Documents/DSD/DSP_interactive/interactive/quartus
+ls board_interactive.qpf board_interactive.qsf interactive.sdc
+quartus board_interactive.qpf
+\end{verbatim}\end{small}
+If working from your local clone instead, start with these commands.
+\begin{small}\begin{verbatim}
+cd ~/Documents/DSD/Configurable_FPGA_calculator
+cd DSP_interactive/interactive/quartus
+quartus board_interactive.qpf
+\end{verbatim}\end{small}
+In the GUI choose \menu{File\arr Open Project} and select the same QPF if Quartus is already running. Use a second terminal for shell commands while the GUI is open. Avoid compiling in both at the same time.
+\sub{How the script produced this window}
+\triple{create\_interactive.tcl\\Project recipe}{QPF and QSF\\Saved project}{Quartus GUI\\Open and inspect}
+\textbf{QPF.} The project file records the revision name. Look for \texttt{PROJECT\_REVISION = "board\_interactive"}. Opening this file tells Quartus which project to load. The arithmetic lives in the SystemVerilog sources.
+
+\textbf{QSF.} The revision settings name the device, top level, design files and output directory. The setup Tcl script imports board assignments from \texttt{../../quartus/board\_pins.qsf} and registers \texttt{interactive.sdc}.
+
+\textbf{SDC.} Timing constraints tell the analyzer to allow 20 ns per \texttt{clk} cycle. The physical oscillator provides the clock. Editing a period in this file changes the requirement, not the oscillator frequency.
+\note{\textbf{Only if the project files are missing.} From the interactive Quartus directory run \texttt{quartus\_sh -t create\_interactive.tcl} before opening. This script uses \texttt{project\_new ... -overwrite}. Save any hand-edited settings before regenerating. It is unnecessary for normal reopening.}
+\src{interactive/quartus/board_interactive.qpf}
+\pagehead{21 / QUARTUS LAB 2}{Find the circuit on screen}
+This is a navigation map for the standard desktop layout. Panel positions can move. Use the labels below to identify each part of your window.
+\begin{center}
+\begin{tikzpicture}[font=\small\sffamily]
+\fill[navy,rounded corners](0,0)rectangle(15,1);
+\node[white] at (7.5,.5){File\qquad Assignments\qquad Processing\qquad Tools\qquad View};
+\fill[pale](0,-4.1)rectangle(5.4,-.1);
+\node[align=left] at (2.7,-2){\textbf{1 Project Navigator}\\[5pt]Files\quad Hierarchy\\[5pt]board\_interactive\\\quad controller\\\qquad mul, div, mat};
+\fill[navy!6](5.5,-4.1)rectangle(15,-.1);
+\node[align=center] at (10.25,-2){\textbf{2 Working area}\\[6pt]SystemVerilog editor\\Compilation Report\\RTL Viewer in a viewer window};
+\fill[gold!55](0,-5.5)rectangle(15,-4.2);
+\node at (7.5,-4.85){\textbf{3 Messages}\quad Select a warning to trace it back to the design.};
+\end{tikzpicture}
+\end{center}
+\sub{1. Check the design before compiling}
+Find \menu{Project Navigator}. If hidden, look under \menu{View\arr Utility Windows}. Select \menu{Files} and open \texttt{board\_interactive.sv}. Find the instance named \texttt{controller}. Now open \texttt{dsp\_command.sv} and locate \texttt{mul}, \texttt{div} and \texttt{mat}. Check that both integer instances specify one step and the matrix instance specifies one lane.
+\sub{2. Confirm the chip and pins}
+Use \menu{Assignments\arr Device} to check Cyclone IV E, EP4CE22F17C6. Check \menu{Assignments\arr Settings\arr General} for top level \texttt{board\_interactive}. Open \menu{Assignments\arr Pin Planner} and compare the Location column with this table.
+\tab{lll}{Port & Pin & Purpose\\\midrule
+clk / reset\_n & R8 / J15 & 50 MHz input / active-low KEY0\\
+passed / failed & A15 / A13 & Result valid / fault\\
+running / heartbeat & B13 / A11 & Controller activity / clock indicator}
+\sub{3. Build the hierarchy}
+Choose \menu{Processing\arr Start\arr Start Analysis \& Elaboration}. Wait for success, then expand the Hierarchy tab. Match each instance with page 17. This step is enough to explore RTL. Physical placement and timing require a full compilation.
+\src{quartus/board_pins.qsf}
+\pagehead{22 / QUARTUS LAB 3}{Trace the logic in RTL Viewer}
+After Analysis \& Elaboration choose \menu{Tools\arr Netlist Viewers\arr RTL Viewer}. Start at the top level. Expand a block using its expansion control or the viewer hierarchy. Zoom to the selection before following an individual wire.
+\sub{Follow a signed multiply through the controller}
+\begin{center}
+\begin{tikzpicture}
+\node[block](cmd) at (0,0){Command packet\\address 8};
+\node[block](cfg) at (5.3,0){Mode and width\\signed, code 1};
+\node[block](mul) at (10.6,0){mul\\$-13\times7$};
+\node[block](result) at (10.6,-2.6){product register\\256 bits};
+\node[block](sel) at (5.3,-2.6){Read selector\\32 bits at a time};
+\node[block](out) at (0,-2.6){Probe reply\\to Tcl};
+\draw[route](cmd)--(cfg);\draw[route](cfg)--(mul);\draw[route](mul)--node[right]{16 clocks}(result);\draw[route](result)--(sel);\draw[route](sel)--(out);
+\end{tikzpicture}
+\end{center}
+In this simplified tracing exercise, the operand writes and execute command are assumed. Follow the upper row to the right, then the lower row to the left. The hardware has separate paths for operand data, control signals and results.
+\sub{Three things to find}
+\textbf{1. In mul, find a feedback path.} Look for an adder whose output returns to the accumulator through a register. Compare it with page 13. A wide bus can appear as one line. A fixed shift may look like wiring because it reconnects bit positions.
+
+\textbf{2. In div, find a decision.} Trace the input to the remainder register. The compare result selects either the shifted trial or the difference. Look in the source for \texttt{trial}, \texttt{rn} and \texttt{qn}. The last sign correction uses registered values.
+
+\textbf{3. In mat, count the lanes.} Expand the generated lane hierarchy. Look for one \texttt{mul\_tree} instance, a product register and an accumulator. Compare the source instance name \texttt{lanes[0].mult} with the synthesis report.
+\note{\textbf{What can this window prove?} The viewer explains the inferred structure. Synthesis may rename or combine signals. It cannot display a live number passing through a wire. Use the lab for a model trace or a configured Signal Tap capture for real internal samples. The current mailbox supplies results to the CLI.}
+\src{interactive/rtl/dsp_command.sv}
+\pagehead{23 / QUARTUS LAB 4}{Compile and read the reports}
+In the GUI choose \menu{Processing\arr Start Compilation}. In a terminal in the directory from page 20, the equivalent full flow is below. Use either route once.
+\begin{small}\begin{verbatim}
+quartus_sh --flow compile board_interactive > build.log 2>&1
+tail -n 15 build.log
+grep -E 'Critical Warning|Error|Worst-case.*slack' build.log
+\end{verbatim}\end{small}
+\begin{center}
+\begin{tikzpicture}[b/.style={block,minimum width=3.2cm,minimum height=1.4cm}]
+\node[b](m) at (0,0){Analysis and\\Synthesis};
+\node[b](f) at (4.7,0){Fitter\\Place and route};
+\node[b](a) at (10,-.0){Assembler\\Programming file};
+\node[b](s) at (4.7,-2.25){Timing Analyzer\\Path delays};
+\node[font=\small\sffamily,align=center] at (10,-2.25){Both use the fitted design.\\Timing also uses the SDC.};
+\draw[route](m)--(f);\draw[route](f)--(a);\draw[route](f)--(s);
+\end{tikzpicture}
+\end{center}
+Open \menu{Processing\arr Compilation Report}. Expand each report folder. The names in parentheses below are the terminal tools that produced the information.
+\sub{Analysis \& Synthesis (quartus\_map)}
+Check that Quartus elaborated \texttt{board\_interactive}. Review hierarchy and parameter settings to verify the intended architecture. A dangling \texttt{busy} output can be unused because this wrapper waits on \texttt{done}. Check warnings individually.
+\sub{Fitter (quartus\_fit)}
+Open the Fitter Summary and Resource Section. The integrated run used 10,485 of 22,320 logic elements. The six user pins correspond to page 21. No virtual pins should appear in the interactive build. Use Resource Utilization by Entity to explore the cost of individual blocks in this specific build.
+\sub{Assembler and Timing Analyzer}
+The assembler creates \texttt{output\_board\_interactive/board\_interactive.sof}. The Timing Analyzer checks the paths. A successful compile can still miss timing. Inspect setup and hold in every operating corner before loading the image.
+\note{\textbf{Missing reports?} A fresh checkout may contain the project and sources without local compilation databases. Run the full flow first. A saved SOF alone cannot reconstruct a post-fit timing netlist.}
+\src{interactive/quartus/output_board_interactive/board_interactive.fit.summary}
+\pagehead{24 / QUARTUS LAB 5}{Generate and interpret timing}
+Run these commands in \texttt{DSP\_interactive/interactive/quartus} after fitting. They use the existing database. Recompile first if the RTL or settings changed.
+\begin{small}\begin{verbatim}
+quartus_sta board_interactive -c board_interactive > timing.log 2>&1
+grep -E 'Worst-case.*slack|Critical Warning|Error' timing.log
+out=output_board_interactive
+cat "$out/board_interactive.fit.summary"
+grep -A 10 'Fmax Summary' "$out/board_interactive.sta.rpt" | head -36
+sed -n '/; Unconstrained Paths Summary/,+12p' \
+    "$out/board_interactive.sta.rpt"
+\end{verbatim}\end{small}
+In the GUI expand \menu{Timing Analyzer} in the Compilation Report. Compare the setup and hold summaries. To inspect individual paths, open \menu{Tools\arr Timing Analyzer}. Create the post-fit timing netlist, read the SDC and update the timing netlist if prompted. In Tasks, open \menu{Report Timing}, choose setup, select \texttt{clk} as both clocks and request five paths. Repeat for hold.
+\sub{Read a setup check as a time budget}
+\begin{center}
+\begin{tikzpicture}[font=\small\sffamily]
+\fill[pale](0,0) rectangle (12,.9);\fill[gold](12,0)rectangle(14,.9);
+\node at (6,.45){Data reaches the destination};\node at (13,.45){Slack};
+\draw[navy,thick](0,-.1)--(0,1.25) (12,-.1)--(12,1.25) (14,-.1)--(14,1.25);
+\node[anchor=west] at (0,-.5){Launch};\node[anchor=east] at (11.9,1.55){Arrival};\node[anchor=east] at (14,-.5){Required time};
+\end{tikzpicture}
+\end{center}
+The drawing exaggerates the margin. Setup slack equals required time minus arrival time. In the earlier divider report the arrival was 24.862 ns and the required time was 22.453 ns, giving $-2.409$ ns. Both include clock-path effects. The clock period alone is not the complete required time.
+\sub{Interpret your integrated result}
+The smallest setup slack was $+0.394$ ns. The smallest hold slack was $+0.178$ ns. Hold checks that new data does not arrive too early. Check recovery, removal and pulse width too. The reserved JTAG ports on page 7 remain a constraint-coverage caveat.
+\note{\textbf{Frequency versus latency.} Read the clock-specific Fmax Summary for the fitted build. Use 50 MHz for runtime calculations on this board. The Fmax estimate does not change the physical clock.}
+\src{interactive/quartus/interactive.sdc}
+\pagehead{25 / QUARTUS LAB 6}{From a report to a board result}
+\sub{Export detailed paths from the terminal}
+The repository includes the following script in the project directory as \texttt{inspect\_interactive.tcl}. The model matches the slow, 1.2 V, 85 degree operating corner in your reports.
+\begin{small}\begin{verbatim}
+project_open board_interactive
+create_timing_netlist -model slow -temperature 85 -voltage 1200
+read_sdc
+update_timing_netlist
+report_timing -setup -from_clock [get_clocks clk] \
+    -to_clock [get_clocks clk] -npaths 5 -detail full_path \
+    -file interactive_setup.txt
+report_timing -hold -from_clock [get_clocks clk] \
+    -to_clock [get_clocks clk] -npaths 5 -detail full_path \
+    -file interactive_hold.txt
+delete_timing_netlist
+project_close
+\end{verbatim}\end{small}
+Run the next two lines in Bash. Use the multi-corner report on page 24 too. The worst hold result can occur at another corner.
+\begin{small}\begin{verbatim}
+quartus_sta -t inspect_interactive.tcl
+sed -n '/; Summary of Paths/,+10p' interactive_setup.txt
+\end{verbatim}\end{small}
+\sub{Program the board in Quartus}
+Connect the DE0-Nano. Open \menu{Tools\arr Programmer}. Choose \menu{Hardware Setup} and select USB-Blaster. Set Mode to JTAG. Check the device chain with Auto Detect if needed. Select the EP4CE22 device and use Change File, or Add File in an empty list. Choose the interactive SOF from page 23. Tick \menu{Program/Configure}, click \menu{Start} and confirm success. Close the Programmer before using the Python client.
+\sub{Prove a calculation reached the FPGA}
+Return to \texttt{DSP\_interactive} with \texttt{cd ../..}. Run the command on page 18. The expected product is $-91$. Change 7 to 5 and expect $-65$. Neither change needs a recompile. If Tcl cannot find DSD1, check \texttt{jtagconfig} and confirm the interactive image is loaded.
+\note{\textbf{Read the LEDs carefully.} In this wrapper LED0 means valid, LED1 reports a fault, LED2 indicates a command in progress and LED3 is a heartbeat. Valid and fault can coexist. Python prints the independent comparison. The older self-test uses a different meaning for pass.}
+\src{interactive/rtl/board_interactive.sv}
+\pagehead{26 / ARCHITECTURE COMPARISON}{Is this a systolic array?}
+\textbf{No.} The interactive matrix engine uses one pipelined multiply-accumulate lane. A controller chooses the memory addresses. It reuses one multiplier and one accumulator across the output cells.
+\sub{Implemented design \enspace / \enspace centrally selected operands}
+\begin{center}
+\begin{tikzpicture}
+\node[block](a) at (0,0){Bank A\\$A_{ik}$};\node[block](b) at (0,-1.8){Bank B\\$B_{kj}$};
+\node[block,fill=gold](m) at (5.25,-.9){One lane\\multiply and add};
+\node[block](c) at (10.5,-.9){Bank C\\$C_{ij}$};
+\draw[route](a.east)--(m.north west);\draw[route](b.east)--(m.south west);\draw[route](m)--(c);
+\end{tikzpicture}
+\end{center}
+With seven lanes the same A value is broadcast to several multipliers. Each receives a different B value and maintains its own sum. Even then, operands come from shared storage without passing through neighbouring lanes.
+\sub{Alternative design \enspace / \enspace a $2\times2$ systolic example}
+\begin{center}
+\begin{tikzpicture}[font=\small\sffamily]
+\foreach \i in {0,1}{\foreach \j in {0,1}{
+\node[block,minimum width=3.15cm](p\i\j) at (5*\j,-2*\i){Cell $\i,\j$\\Local sum $C_{\i\j}$};}}
+\foreach \i in {0,1}{
+\draw[route](-3.7,-2*\i)node[left]{A row \i}--(p\i0);\draw[route](p\i0)--(p\i1);
+\draw[route](5*\i,1.5)node[above]{B column \i}--(p0\i);\draw[route](p0\i)--(p1\i);}
+\end{tikzpicture}
+\end{center}
+Here each cell adds a product to a local sum and forwards A right and B down. Delay the second input row and column by one clock. On clock 1 cell 00 receives $A_{00},B_{00}$. On clock 2 it receives $A_{01},B_{10}$, while cell 01 receives the forwarded $A_{00}$ with $B_{01}$. Staggering aligns the matching inner indices.
+\note{\textbf{How to distinguish them.} Ask where the next operand comes from. A pipeline overlaps stages of a calculation. A systolic array also moves operands between neighbouring processing cells. The project uses the first technique.}
+\src{DSP_interactive/rtl/matrix_multiplier.sv}
+\pagehead{27 / PRACTICAL CHECKLIST}{Explain the project from evidence}
+\sub{A five-minute demonstration}
+\textbf{Minute 1.} Open the QPF and show the top-level entity and device. Expand the hierarchy. Explain that the shell and desktop tools consume the same project settings.
+
+\textbf{Minute 2.} Open \texttt{dsp\_command.sv}. Point to the configuration write and the three instances. Explain why the input width changes at runtime while the lane count is fixed when compiling.
+
+\textbf{Minute 3.} Show the accumulator in RTL Viewer. In the offline lab step through $-13\times5$ and predict why clock 2 skips. Use $13\div3$ to show how a dividend register becomes a quotient.
+
+\textbf{Minute 4.} Show the first matrix cell on page 11. Explain why clock 3 produces $-2$ while adding $+2$. Open the Fitter and Timing Analyzer summaries and identify the device area and the smallest setup margin.
+
+\textbf{Minute 5.} Load the interactive SOF and run the Python client. Ask someone to choose the operands. Read the FPGA result and compare it with the host reference. State whether the time you quote is core latency or elapsed host time.
+\sub{Which evidence answers which question?}
+\tab{ll}{Question & Evidence to show\\\midrule
+What hardware was requested? & QSF, source files and parameters\\
+How are blocks connected? & Hierarchy and RTL Viewer\\
+Did the design fit? & Fitter Summary for the integrated build\\
+Did constrained paths meet timing? & Multi-corner timing and coverage reports\\
+Does the arithmetic work? & Regression tests and live result readback}
+\sub{Sources and scope}
+\small
+Project source links refer to \href{https://github.com/DulanaPiti/Configurable_FPGA_calculator/tree/main/DSP_interactive}{\textcolor{teal}{DulanaPiti / Configurable\_FPGA\_calculator / DSP\_interactive}}. Measurements use the supplied Quartus Prime Lite 23.1 compilation reports. The diagrams are teaching drawings based on RTL. Instance layout and optimization can vary between builds.
+
+\href{https://docs.altera.com/r/docs/683230/18.1/quartus-prime-standard-edition-user-guide-design-optimization/rtl-viewer-overview}{\textcolor{teal}{Altera Standard Edition guide, RTL Viewer overview}}\quad
+\href{https://www.intel.com/programmable/technical-pdfs/683068.pdf}{\textcolor{teal}{Timing Analyzer guide}}\\
+\href{https://docs.altera.com/r/docs/683689/current/embedded-design-handbook/download-the-hardware-design-to-the-target-fpga}{\textcolor{teal}{Altera Embedded Design Handbook, downloading a hardware design}}
+
+\note{\textbf{Rebuild the guide.} From the repository's \texttt{docs/} directory run \texttt{pdflatex FPGA\_Guide.tex} twice to refresh the PDF bookmarks. The guide uses TikZ, Latin Modern and hyperref.}
+
 \end{document}
