@@ -53,7 +53,7 @@ The laptop accepts a calculation. The FPGA stores the inputs, runs the selected 
 
 \textbf{Configuration.} Loading \texttt{board\_interactive.sof} configures the FPGA. Subsequent operations change register contents through the same cable. After a power cycle, reload the image for this workflow.
 \note{\textbf{Guide map}\quad 2 Input limits \quad 3 CPU and JTAG \quad 4 Multiplication \\5 Division \quad 6 Matrices \quad 7 Timing and area \quad 8 Demo and viva \quad 9--11 Visual lab\\12--16 Clock and datapaths \quad 17--19 Files and commands \quad 20--25 Quartus}
-\textbf{Start here if you used the shell.} Open the project on page 20. Match the hierarchy to page 17, then trace the width change on pages 18--19. Page 26 compares the matrix lane with a systolic array. Page 27 gives a demonstration checklist.
+\textbf{Start here if you used the shell.} Open the project on page 20. Match the hierarchy to page 17, then trace the width change on pages 18--19. Page 26 compares the matrix lane with a systolic array. Page 27 gives a demonstration checklist. Page 28 traces the measured multiplier path.
 \src{interactive/rtl/board_interactive.sv}
 \pagehead{02 / INPUT RULES}{What can I enter?}
 Choose \texttt{mul}, \texttt{div} or \texttt{matrix}. For integer operations select a width, type \texttt{signed} or \texttt{unsigned}, then enter A and B as decimal integers. Both operands share the selected width and mode. Fractions are unsupported.
@@ -628,7 +628,7 @@ In the GUI expand \menu{Timing Analyzer} in the Compilation Report. Compare the 
 \end{center}
 The drawing exaggerates the margin. Setup slack equals required time minus arrival time. In the earlier divider report the arrival was 24.862 ns and the required time was 22.453 ns, giving $-2.409$ ns. Both include clock-path effects. The clock period alone is not the complete required time.
 \sub{Interpret your integrated result}
-The smallest setup slack was $+0.394$ ns. The smallest hold slack was $+0.178$ ns. Hold checks that new data does not arrive too early. Check recovery, removal and pulse width too. The reserved JTAG ports on page 7 remain a constraint-coverage caveat.
+The 26 December rerun reproduced the slow-corner setup margin of $+0.394$ ns. The earlier multi-corner run reported minimum hold slack of $+0.178$ ns. Hold checks that new data does not arrive too early. Check recovery, removal and pulse width too. The reserved JTAG ports on page 7 remain a constraint-coverage caveat.
 \note{\textbf{Frequency versus latency.} Read the clock-specific Fmax Summary for the fitted build. Use 50 MHz for runtime calculations on this board. The Fmax estimate does not change the physical clock.}
 \src{interactive/quartus/interactive.sdc}
 \pagehead{25 / QUARTUS LAB 6}{From a report to a board result}
@@ -712,4 +712,25 @@ Project source links refer to \href{https://github.com/DulanaPiti/Configurable_F
 
 \note{\textbf{Rebuild the guide.} From the repository's \texttt{docs/} directory run \texttt{pdflatex FPGA\_Guide.tex} twice to refresh the PDF bookmarks. The guide uses TikZ, Latin Modern and hyperref.}
 
+\pagehead{28 / BUILD CHECK \quad 26 DECEMBER 2026}{Where the clock period goes}
+The new \texttt{board\_interactive} fit matches the original resource totals. The detailed report adds a useful finding. All five slowest setup paths returned for \texttt{clk} at 1.2 V and $85^\circ$C are inside the integer multiplier.
+\sub{Trace the slowest reported path}
+\triple{Launch register\\\texttt{left[5]}}{Combinational path\\Data delay 19.885 ns}{Capture register\\\texttt{product[254]}}
+\texttt{left[5]} is bit 5 of the remaining-step counter. It does not mean five cycles remain. \texttt{product[254]} is the second-highest bit of the 256-bit result. A counter bit can affect a data output because it helps decide which values the circuit uses.
+\begin{small}\begin{verbatim}
+if (left <= STEPS) begin
+    product <= neg ? (~acc_next + 256'd1) : acc_next;
+\end{verbatim}\end{small}
+This RTL excerpt shows the final write. The counter also controls the iteration logic. The summary identifies endpoints. To see which selectors, carry chains and routing segments actually contribute delay, inspect the detailed path.
+\tab{llll}{Launch & Capture & Data delay & Setup slack\\\midrule
+left[5] & product[254] & 19.885 ns & $+0.394$ ns\\
+left[6] & product[254] & 19.881 ns & $+0.398$ ns\\
+left[5] & product[255] & 19.879 ns & $+0.400$ ns\\
+left[6] & product[255] & 19.875 ns & $+0.404$ ns\\
+left[12] & product[254] & 19.793 ns & $+0.485$ ns}
+\sub{Why is the margin larger than $20-19.885$?}
+The first path has $+0.284$ ns of clock skew. Including it gives $20+0.284-19.885=0.399$ ns. The remaining timing terms and rounding account for the difference from the reported 0.394 ns. Use the tool's required and arrival times for the exact check.
+\note{\textbf{What to say in the evaluation.} The worst reported path meets 50 MHz with 394 ps to spare. With other terms held fixed, $1000/(20-0.394)\approx51.00$ MHz estimates this path's limit. Confirm Fmax and all operating corners using page 24. An 8-bit multiply still takes eight clocks, or 160 ns at 50 MHz.}
+\textbf{Reproduce it.} Run the script on page 25, then open \texttt{interactive\_setup.txt} and find Path \#1. In Timing Analyzer use Report Timing with full path detail and compare the launch and capture names above.
+\src{DSP_interactive/rtl/int_multiplier.sv}
 \end{document}

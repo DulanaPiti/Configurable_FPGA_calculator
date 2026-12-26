@@ -6,7 +6,7 @@ The repository contains an automatic board self-test project and an interactive 
 
 ## Learn the hardware in Quartus
 
-The [27-page guide](docs/FPGA_Guide.pdf) includes clock-by-clock examples (pp. 4–16), the SystemVerilog hierarchy and a terminal-to-register width change (pp. 17–19), a Quartus desktop walkthrough (pp. 20–25), and a comparison with a systolic array (p. 26).
+The [28-page guide](docs/FPGA_Guide.pdf) includes clock-by-clock examples (pp. 4–16), the SystemVerilog hierarchy and a terminal-to-register width change (pp. 17–19), a Quartus desktop walkthrough (pp. 20–25), and a comparison with a systolic array (p. 26). Page 28 explains the five slowest reported multiplier setup paths from the December 26 build.
 
 From the repository root, open the interactive project in Quartus Prime Lite 23.1 on Ubuntu.
 
