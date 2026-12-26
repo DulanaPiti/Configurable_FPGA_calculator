@@ -53,7 +53,7 @@ The laptop accepts a calculation. The FPGA stores the inputs, runs the selected 
 
 \textbf{Configuration.} Loading \texttt{board\_interactive.sof} configures the FPGA. Subsequent operations change register contents through the same cable. After a power cycle, reload the image for this workflow.
 \note{\textbf{Guide map}\quad 2 Input limits \quad 3 CPU and JTAG \quad 4 Multiplication \\5 Division \quad 6 Matrices \quad 7 Timing and area \quad 8 Demo and viva \quad 9--11 Visual lab\\12--16 Clock and datapaths \quad 17--19 Files and commands \quad 20--25 Quartus}
-\textbf{Start here if you used the shell.} Open the project on page 20. Match the hierarchy to page 17, then trace the width change on pages 18--19. Page 26 compares the matrix lane with a systolic array. Page 27 gives a demonstration checklist. Page 28 traces the measured multiplier path.
+\textbf{Start here if you used the shell.} Open the project on page 20. Match the hierarchy to page 17, then trace the width change on pages 18--19. Page 26 compares the matrix lane with a systolic array. Page 27 gives a demonstration checklist. Page 28 traces the measured multiplier path. Pages 29--31 follow your inputs and explain bit growth.
 \src{interactive/rtl/board_interactive.sv}
 \pagehead{02 / INPUT RULES}{What can I enter?}
 Choose \texttt{mul}, \texttt{div} or \texttt{matrix}. For integer operations select a width, type \texttt{signed} or \texttt{unsigned}, then enter A and B as decimal integers. Both operands share the selected width and mode. Fractions are unsupported.
@@ -733,4 +733,79 @@ The first path has $+0.284$ ns of clock skew. Including it gives $20+0.284-19.88
 \note{\textbf{What to say in the evaluation.} The worst reported path meets 50 MHz with 394 ps to spare. With other terms held fixed, $1000/(20-0.394)\approx51.00$ MHz estimates this path's limit. Confirm Fmax and all operating corners using page 24. An 8-bit multiply still takes eight clocks, or 160 ns at 50 MHz.}
 \textbf{Reproduce it.} Run the script on page 25, then open \texttt{interactive\_setup.txt} and find Path \#1. In Timing Analyzer use Report Timing with full path detail and compare the launch and capture names above.
 \src{DSP_interactive/rtl/int_multiplier.sv}
+\pagehead{29 / SOURCE WALKTHROUGH}{Where does my input enter?}
+Open \texttt{DSP\_interactive/} in your editor. Run the first command below to enter values one prompt at a time. The second form supplies the same example in one command after you quit the menu.
+\begin{small}\begin{verbatim}
+python3 interactive/host/dsp_cli.py
+python3 interactive/host/dsp_cli.py mul --width 16 -- -13 7
+\end{verbatim}\end{small}
+\sub{1. Keyboard to Python}
+Open \texttt{interactive/host/dsp\_cli.py}. The menu asks for the operation first. In the signed 16-bit example, type \texttt{mul}, \texttt{16}, \texttt{signed}, \texttt{-13}, then \texttt{7}, each on its own line.
+\tab{lll}{Lines & Function & What to follow\\\midrule
+153--172 & menu & Prompts and conversion of text to integers\\
+142--152 & ask\_matrix & Space-separated entries for each row\\
+182 onward & main & Command-line arguments or interactive menu\\
+48--63 & integer\_commands & Input range, mode, operand words and opcode\\
+100--123 & matrix\_commands & Size, padding, bank writes and result reads\\
+21--47 & command, run & Bit packing and launch of the Tcl bridge\\
+64--99, 124--141 & integer, matrix & Decode replies and compare with Python}
+\sub{2. One decimal number becomes four writes}
+Python shifts the input right by $32i$ positions and keeps the bottom 32 bits. This extracts word $i$. For $-13$, the low word is \texttt{FFFFFFF3} in hexadecimal. The three upper words contain all ones because Python shifts a negative integer with sign extension.
+\begin{center}
+\begin{tikzpicture}[font=\small\sffamily]
+\foreach \i/\w/\range in {0/FFFFFFF3/31:0,1/FFFFFFFF/63:32,2/FFFFFFFF/95:64,3/FFFFFFFF/127:96}{
+\node[block,minimum width=3.5cm,fill=pale] at (3.86*\i,0){Address \i\\\texttt{\w}};
+\node at (3.86*\i,-.96){A[\range]};}
+\end{tikzpicture}
+\end{center}
+The Tcl bridge writes the payload and toggles the request at lines 40--43 of \texttt{interactive/host/jtag\_bridge.tcl}. In \texttt{interactive/rtl/board\_interactive.sv}, lines 14--19 connect the mailbox to the controller.
+\sub{3. The FPGA stores the words}
+In \texttt{interactive/rtl/dsp\_command.sv}, lines 69--71, \texttt{a[address*32 +:32]} selects 32 consecutive bits starting at $32\times address$. Addresses 4--7 fill B. Address 8 updates configuration. The execute command follows these writes.
+\note{\textbf{Try a rejected input.} Select unsigned and enter $-13$. The range check in Python fails before the bridge runs. The FPGA never receives this calculation.}
+\pagehead{30 / CORE STATE}{What changes inside each core?}
+Writing configuration changes signals that feed both integer engines. A separate execute command tells one engine to capture its inputs. A change in a wire feeding an idle engine does not start a calculation.
+\triple{Write address 8\\signed 16-bit = 9}{Write A and B\\$-13$ and 7}{Execute one core\\2 multiply or 3 divide}
+\sub{Multiply \enspace / \enspace int\_multiplier.sv, lines 19--44}
+The mask keeps the low 16 bits. Bit 15 of A is one. Inverting the active bits and adding one gives magnitude 13. B is positive. The XOR of their signs sets \texttt{neg}. The acceptance edge sets \texttt{busy} and loads the following state.
+\tab{lrrrr}{Moment & mcand & mplier & acc & left\\\midrule
+Accepted & 13 & 7 & 0 & 16\\
+After clock 1 & 26 & 3 & 13 & 15\\
+After clock 2 & 52 & 1 & 39 & 14\\
+After clock 3 & 104 & 0 & 91 & 13}
+The next 13 bits all select zero. Clock 16 stores $-91$ in \texttt{product}. With width 8 the same values need only five further clocks after clock 3.
+\sub{Divide \enspace / \enspace int\_divider.sv, lines 50--82 and 128--156}
+For the same pair, division loads \texttt{q}=13, \texttt{den}=7, \texttt{remreg}=0 and \texttt{left}=16. The core saves the selected width in \texttt{wn}, the active mask in \texttt{mask\_saved}, and separate sign flags for quotient and remainder. At 16 bits the first bit brought down is bit 15. At 8 bits it is bit 7.
+
+The first 12 bits of the 16-bit magnitude are zero. The last four are 1101. The trials are 1, 3, 6 and 13. Only 13 reaches 7, so the quotient magnitude is 1 and the remainder is 6. Clock 17 applies the signs, giving $-13=7(-1)+(-6)$.
+\sub{Matrix \enspace / \enspace matrix\_multiplier.sv, lines 57--81}
+Matrix inputs use opcodes 4 and 5 for banks A and B. Opcode 6 starts the engine once both banks are loaded. The selected dimension sets the row, column and inner-loop limits. Counters and sums restart for the new calculation. Selecting size 5 changes the one-lane execution time to 175 clocks. Each element remains signed 16-bit.
+\note{\textbf{Three separate decisions.} Mode determines sign interpretation. Width determines the active integer bits and loop count. Operation determines which start pulse the controller sends. All use the same programmed SOF.}
+\pagehead{31 / BIT WIDTHS}{Where do the extra bits come from?}
+A shift moves bits within the width used for that operation. In this RTL the designer explicitly provides wider storage where needed. A left shift fills low positions with zeros and loses any bits shifted past the high end.
+\sub{Watch the same shift at two widths}
+Take unsigned 13, binary 1101, and shift left once. Gold marks the new low zero. The wider version keeps the high 1 that would otherwise be lost.
+\begin{center}
+\begin{tikzpicture}[font=\small\sffamily]
+\foreach \y/\labeltext/\before/\bits/\result in {0/{4 bits}/1101/{1,0,1,0}/10,-1.25/{5 bits}/01101/{1,1,0,1,0}/26}{
+\node at (0,\y){\labeltext};\node at (2.5,\y){\large\texttt{\before}};
+\draw[route](3.8,\y)--node[above]{shift 1}(6,\y);
+\foreach \v [count=\i from 0] in \bits{
+\pgfmathtruncatemacro{\lastbit}{3-\y/1.25}
+\ifnum\i=\lastbit\def\colorbit{gold}\else\def\colorbit{pale}\fi
+\node[fill=\colorbit,minimum size=.78cm] at (6.8+.9*\i,\y){\large\texttt{\v}};}
+\node[anchor=west] at (11,\y){$=\result$};}
+\end{tikzpicture}
+\end{center}
+\textbf{Multiplier.} Line 39 of \texttt{int\_multiplier.sv} loads \texttt{mcand} with 128 leading zeros followed by the 128-bit magnitude. The 256-bit register has room for the shifted copies. An unsigned $128\times128$-bit product may need all 256 bits. The multiplier register shifts right logically because it holds a magnitude.
+\sub{The divider uses one guard bit}
+\begin{verbatim}
+logic [128:0] remreg, rn, trial;
+trial = rn << 1;
+\end{verbatim}
+Indices 128 down to 0 give 129 bits. For a general 128-bit remainder, forming $2R+b$ can require one extra bit. This guard position keeps the intermediate calculation wide. The RTL inserts the incoming dividend bit at position zero, then compares against a zero-extended divisor. It returns a 128-bit remainder. The guard bit is internal.
+
+The other shift, \texttt{qn = (qn << 1) \& mask\_saved}, deliberately removes the consumed high bit. It has already been copied into the trial. The vacated low bit becomes the new quotient decision.
+\sub{The matrix accumulator has three extra bits}
+Line 10 of \texttt{mul\_tree.sv} widens each partial product before shifting. A signed $16\times16$-bit product occupies 32 bits. Summing up to seven terms uses the conservative rule $32+\lceil\log_2 7\rceil=35$. Lines 75 and 80 of \texttt{matrix\_multiplier.sv} repeat the product sign bit three times before adding.
+\note{\textbf{Sign extension preserves value.} In four-bit two's complement, $-2$ is \texttt{1110}. Widening it to seven bits gives \texttt{1111110}, still $-2$. Filling with zeros would produce \texttt{0001110}, which is $+14$.}
 \end{document}
