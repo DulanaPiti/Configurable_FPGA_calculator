@@ -8,6 +8,9 @@ The repository contains an automatic board self-test project and an interactive 
 
 ### Evaluation quick reference and interactive explorer
 
+- [Evaluation speaking script (PDF)](docs/FPGA_Evaluation_Speaking_Script.pdf) — page-by-page narration for the 22-slide presentation, live FPGA demonstration checklist, Quartus navigation and evaluator questions.
+- [Evaluation speaking script (Markdown)](docs/FPGA_Evaluation_Speaking_Script.md) — editable speaking notes and commands.
+
 - [Six-page evaluation reference (PDF)](docs/FPGA_Evaluation_Reference.pdf) — SystemVerilog file map, architecture, register widths, clock-by-clock integer and matrix examples, terminal demonstrations, and timing/resource checks.
 - [LaTeX source](docs/FPGA_Evaluation_Reference.tex) — compile with `pdflatex FPGA_Evaluation_Reference.tex`.
 - [Interactive architecture explorer (HTML)](docs/FPGA_Architecture_Explorer.html) — download the raw HTML and open it in a browser. Four interactive views cover system flow, integer multiplication, division, and matrix multiplication with editable inputs and clock-by-clock register values. The explorer is an educational model; actual FPGA execution uses the Python CLI and JTAG.
