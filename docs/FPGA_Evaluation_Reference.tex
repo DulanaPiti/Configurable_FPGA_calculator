@@ -1,0 +1,262 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=17mm,top=19mm,bottom=18mm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,booktabs,tabularx,array,amsmath,amssymb,tikz,xcolor,microtype,hyperref,fancyhdr,listings}
+\usetikzlibrary{positioning,arrows.meta}
+\definecolor{navy}{HTML}{14283D}
+\definecolor{teal}{HTML}{087E72}
+\definecolor{pale}{HTML}{E5F4F1}
+\definecolor{bluepale}{HTML}{E7EFFA}
+\definecolor{goldpale}{HTML}{FFF1D4}
+\definecolor{muted}{HTML}{526578}
+\color{navy}
+\hypersetup{colorlinks=true,urlcolor=teal,linkcolor=teal}
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small\textcolor{muted}{DSD INDIVIDUAL EVALUATION}}
+\rhead{\small\textcolor{muted}{DE0-NANO / EP4CE22F17C6N}}
+\cfoot{\small\textcolor{muted}{Dulana Pitiwaduge \quad | \quad \thepage}}
+\setlength{\headheight}{14pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.15}
+\newcommand{\heading}[2]{\vspace*{1mm}{\small\bfseries\textcolor{teal}{#1}}\par{\LARGE\bfseries #2}\par\vspace{2mm}\textcolor{teal}{\rule{\linewidth}{1pt}}}
+\newcommand{\callout}[1]{\par\noindent\colorbox{pale}{\parbox{\dimexpr\linewidth-2\fboxsep}{#1}}\par}
+\newcommand{\src}[1]{{\small\textcolor{muted}{Source: \texttt{#1}}}\par}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\lstset{basicstyle=\ttfamily\small,breaklines=true,columns=fullflexible,backgroundcolor=\color{bluepale},frame=none,xleftmargin=2mm,xrightmargin=2mm,aboveskip=4pt,belowskip=4pt}
+\tikzset{block/.style={draw=teal,rounded corners=3pt,fill=pale,align=center,minimum height=10mm,inner sep=4pt,font=\small},pathline/.style={-{Latex[length=2mm]},thick,draw=teal}}
+\begin{document}
+\heading{01 / SYSTEM OVERVIEW}{Configurable FPGA calculator}
+\textbf{Quick reference for the online evaluation}\hfill\textcolor{muted}{50 MHz $\cdot$ 20 ns per clock}
+\par The PC sends operands and configuration via USB-Blaster/JTAG. The FPGA command controller starts the selected hardware arithmetic engine. The PC reads the result and compares it with an independent Python reference.
+\begin{center}
+\begin{tikzpicture}[node distance=5mm]
+\node[block,fill=bluepale,minimum width=105mm](pc){Python application \texttt{dsp\_cli.py} (PC input and verification)};
+\node[block,below=of pc,minimum width=105mm](jtag){\texttt{jtag\_bridge.tcl} / USB-Blaster / 64-bit mailbox};
+\node[block,below=of jtag,minimum width=105mm](board){\texttt{board\_interactive.sv} (clock, reset, LEDs, JTAG IP)};
+\node[block,below=of board,minimum width=105mm](ctrl){\texttt{dsp\_command.sv} (FSM, operands, configuration, result)};
+\node[block,below=8mm of ctrl,xshift=-52mm,minimum width=46mm](mul){Integer multiplier\\\texttt{int\_multiplier.sv}};
+\node[block,below=8mm of ctrl,minimum width=46mm](div){Integer divider\\\texttt{int\_divider.sv}};
+\node[block,below=8mm of ctrl,xshift=52mm,minimum width=46mm](mat){Matrix engine\\\texttt{matrix\_multiplier.sv}};
+\node[block,below=4mm of mat,fill=goldpale,minimum width=46mm](tree){\texttt{mul\_tree.sv}\\unsigned adder tree};
+\draw[<->,thick,teal](pc)--(jtag);\draw[<->,thick,teal](jtag)--(board);\draw[<->,thick,teal](board)--(ctrl);
+\draw[pathline](ctrl.south west) -| (mul.north);
+\draw[pathline](ctrl.south) -- (div.north);
+\draw[pathline](ctrl.south east) -| (mat.north);
+\draw[pathline](mat)--(tree);
+\end{tikzpicture}
+\end{center}
+\textbf{Who owns which block?} Paths below are relative to \code{DSP\_interactive/}.
+\small
+\par\noindent\begin{tabularx}{\linewidth}{P{75mm}Y}
+\toprule File / location & Responsibility \\ \midrule
+\code{interactive/rtl/}\newline\code{board\_interactive.sv} & Physical top level, 50 MHz clock, KEY0, LEDs, source/probe IP.\\
+\code{interactive/rtl/}\newline\code{dsp\_command.sv} & Decode commands, store A/B and configuration, start engines, return results, acknowledge.\\
+\code{rtl/}\newline\code{int\_multiplier.sv} & Iterative shift-and-add; signed/unsigned 8--128-bit operands.\\
+\code{rtl/}\newline\code{int\_divider.sv} & Bit-by-bit division, quotient, remainder and exceptions.\\
+\code{rtl/}\newline\code{matrix\_multiplier.sv} & Matrix memory, scheduling, registered product and sums.\\
+\code{rtl/}\newline\code{mul\_tree.sv} & Unsigned partial-product balanced adder tree.\\
+\bottomrule
+\end{tabularx}\par
+\normalsize
+\callout{\textbf{Key point.} The interactive image contains all three arithmetic engines. Changing the integer width selects active bits and iteration count; it does not change the synthesized FPGA hardware.}
+\newpage
+\heading{02 / INTEGER MULTIPLIER}{Shift, add and apply the sign}
+\src{rtl/int\_multiplier.sv}
+\textbf{Runtime width:} \code{width\_sel} 0, 1, 2, 3, 4 maps to 8, 16, 32, 64, 128 bits. \code{STEPS=1} is fixed at compilation for the interactive core.
+\begin{center}
+\begin{tikzpicture}[node distance=5mm]
+\node[block](a){A, B (128 bits)};
+\node[block,right=of a](m){Mask low $N$ bits\\find magnitudes};
+\node[block,right=of m](r){\code{mcand}, \code{mplier}\\\code{acc}, \code{left}, \code{neg}};
+\node[block,right=of r](p){Product\\256 bits};
+\draw[pathline](a)--(m);\draw[pathline](m)--(r);\draw[pathline](r)--(p);
+\end{tikzpicture}
+\end{center}
+\par\noindent\begin{tabularx}{\linewidth}{P{35mm}P{27mm}Y}
+\toprule Register & RTL width & Role \\ \midrule
+\code{a}, \code{b} & 128 each & Original inputs.\\
+\code{mcand} & 256 & Multiplicand magnitude shifts left; extra bits retain shifted values.\\
+\code{mplier} & 128 & Multiplier magnitude shifts right; bit 0 selects addition.\\
+\code{acc} & 256 & Running sum of the selected partial products.\\
+\code{left} & Integer (32) & Loads $N$ and decreases each arithmetic clock.\\
+\code{neg} & 1 & Saved XOR of operand sign flags.\\
+\code{product} & 256 & Full result; updated on final iteration.\\
+\bottomrule
+\end{tabularx}\par
+\textbf{Worked example: $13\times5$ in 8-bit unsigned mode.} At start, \code{mcand}=13, \code{mplier}=5, \code{acc}=0, \code{left}=8.
+\begin{center}
+\begin{tabular}{rrrrrl}
+\toprule Clock & mcand before & mplier before & LSB & acc after & Action \\ \midrule
+1&13&5&1&13&Add 13\\
+2&26&2&0&13&Skip\\
+3&52&1&1&65&Add 52\\
+4--8&104 onward&0&0&65&Shift only\\
+\bottomrule
+\end{tabular}
+\end{center}
+Every iteration shifts the multiplicand left and the multiplier right. The result is $13+52=65$ after eight clocks.
+\textbf{Signed multiplication.} Select the sign bit $N-1$, convert negative inputs to magnitudes, then store
+\[
+\texttt{neg} = \texttt{na}\oplus\texttt{nb}.
+\]
+If \code{neg}=1, form the two's-complement result $\sim\texttt{acc\_next}+1$ at completion. Example: $-13\times5=-65$. The product can require $2N$ bits (e.g. $255^2=65,025$ needs 16 bits), so the full-width 256-bit datapath preserves it.
+\callout{\textbf{What to show.} In RTL Viewer expand \code{controller / mul}. In source, point to \code{mask}, \code{acc}, \code{mcand}, \code{mplier}, \code{left}, and \code{neg}. Run the 8-bit and 128-bit examples on page 5.}
+\newpage
+\heading{03 / INTEGER DIVIDER}{Long division in registers}
+\src{rtl/int\_divider.sv}
+\textbf{Restoring division with a comparison before subtraction.} The core examines one dividend bit per iteration. It shifts the remainder, brings in the next dividend bit, compares the trial remainder with the unsigned divisor magnitude and conditionally subtracts it. The quotient bit is generated at the same time.
+\par\noindent\begin{tabularx}{\linewidth}{P{34mm}P{27mm}Y}
+\toprule Register / wire & RTL width & Role \\ \midrule
+\code{q} & 128 & Originally dividend magnitude; gradually receives quotient bits.\\
+\code{den} & 128 & Saved divisor magnitude.\\
+\code{remreg} & 129 & Unsigned intermediate remainder.\\
+\code{trial} & 129 (wire) & $2\times$ previous remainder $+$ next dividend bit. Extra bit retains any carry.\\
+\code{negq} & 1 & XOR of the input signs, saved quotient sign.\\
+\code{negr} & 1 & Dividend sign, saved remainder sign.\\
+\code{left} & Integer (32) & Remaining bit iterations.\\
+\code{quotient}, \code{remainder} & 128 each & Final sign-corrected and extended results.\\
+\bottomrule
+\end{tabularx}\par
+\textbf{Worked example: $13\div3$} ($13=00001101_2$ in 8-bit mode).
+\begin{center}
+\begin{tabular}{rrrrrr}
+\toprule Clock & Next bit & Trial & Subtract 3? & Remainder & Quotient bit \\ \midrule
+1--4 & 0 & 0 & No & 0 & 0\\
+5 & 1 & 1 & No & 1 & 0\\
+6 & 1 & 3 & Yes & 0 & 1\\
+7 & 0 & 0 & No & 0 & 0\\
+8 & 1 & 1 & No & 1 & 0\\
+\bottomrule
+\end{tabular}
+\end{center}
+Quotient bits $00000100_2=4$, remainder 1. Clock 9 finalizes the output registers.
+\textbf{Signed division:} $-13\div3$ gives quotient $-4$ and remainder $-1$. The quotient truncates toward zero; the remainder follows the dividend sign.
+\[
+-13=3\times(-4)+(-1).
+\]
+\textbf{Exceptions:} Division by zero raises \code{divide\_by\_zero}; the quotient is all active bits set and the remainder is the dividend. Signed minimum divided by $-1$ raises \code{overflow} and wraps to the minimum value. For signed 8 bits, $-128\div(-1)$ therefore gives $-128$ with overflow.
+\callout{\textbf{Normal timing.} $N$ division bit iterations plus one finalization cycle. At 50 MHz, 8-bit division takes 9 clocks (180 ns) and 128-bit division takes 129 clocks (2.58 $\mu$s). These exclude command transfers and initialization.}
+\newpage
+\heading{04 / MATRIX MULTIPLIER}{One shared pipelined lane}
+\src{rtl/matrix\_multiplier.sv, rtl/mul\_tree.sv}
+\textbf{Fixed architecture:} \code{E=16}, \code{LANES=1} for the interactive build. Matrix size \code{size\_sel}=0,1,2 selects $3\times3$, $5\times5$, $7\times7$. Each input bank contains 49 slots with address $7r+c$. Unused slots are padded.
+\begin{center}
+\begin{tikzpicture}[node distance=4mm]
+\node[block](mem){A/B banks\\16-bit elements};
+\node[block,right=of mem](mag){am/bm registers\\16 bits + sign};
+\node[block,right=of mag,fill=goldpale](mul){\code{mul\_tree}\\32-bit product};
+\node[block,right=of mul](preg){\code{preg}\\32 bits};
+\node[block,below=of preg](acc){\code{acc}, \code{mem\_c}\\35 bits};
+\draw[pathline](mem)--(mag);\draw[pathline](mag)--(mul);\draw[pathline](mul)--(preg);\draw[pathline](preg)--(acc);
+\end{tikzpicture}
+\end{center}
+\small
+\par\noindent\begin{tabularx}{\linewidth}{P{42mm}P{24mm}Y}
+\toprule Register / wire & Width & Role \\ \midrule
+\code{mem\_a}, \code{mem\_b} & 16/cell & Store signed input elements.\\
+\code{am\_reg}, \code{bm\_reg[0]} & 16 each & Register selected operand magnitudes.\\
+\code{sign\_reg[0]} & 1 & Save sign XOR of the selected pair.\\
+\code{pmag}, \code{psigned} & 32 (wires) & Combinational magnitude product and sign-corrected product.\\
+\code{preg[0]} & 32 & Pipeline register for signed product.\\
+\code{acc[0]}, \code{mem\_c} & 35 & Running sum and stored output cell.\\
+\code{row}, \code{col\_base}, \code{k} & Integer & Select output row, column and operand pair.\\
+\bottomrule
+\end{tabularx}\par
+\normalsize
+\textbf{Clock-by-clock dot product:} row $[1,-2,3]$ with column $[4,5,6]$.
+\begin{center}
+\begin{tabular}{rlllll}
+\toprule Clock & Input registers & sign & preg after & acc after & Write \\ \midrule
+1 & 1,4 & 0 & 0 & 0 & -- \\
+2 & 2,5 & 1 & 4 & 0 & -- \\
+3 & 3,6 & 0 & $-10$ & 4 & -- \\
+4 & 0,0 & 0 & 18 & $-6$ & -- \\
+5 & 0,0 & 0 & 18 (held) & 0 (clear) & $12$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+At clock 5 the old \code{acc} plus the old \code{preg} is saved to output memory: $-6+18=12$. One cell takes $N+2$ clocks, including two pipeline drain clocks. The combinational tree reduces 16 partial products through four adder levels within the multiply stage.
+\begin{center}
+\begin{tabular}{lrr}
+\toprule Dimension & Core clocks $N^2(N+2)$ & Time at 50 MHz \\ \midrule
+$3\times3$ &45&0.90 $\mu$s\\
+$5\times5$ &175&3.50 $\mu$s\\
+$7\times7$ &441&8.82 $\mu$s\\
+\bottomrule
+\end{tabular}
+\end{center}
+\callout{\textbf{What to show.} Expand \code{controller / mat}, then the \code{lanes[0].mult} instance. Point to the input pipeline, product and accumulator. The integer width selector does not alter the 16-bit matrix elements.}
+\newpage
+\heading{05 / LIVE EVALUATION}{Terminal and Quartus evidence}
+\textbf{Open the project and verify the board (Ubuntu).}
+\begin{lstlisting}
+cd ~/Documents/DSD/Configurable_FPGA_calculator/DSP_interactive/interactive/quartus
+jtagconfig
+quartus board_interactive.qpf &
+quartus_pgm -m jtag -c 1 -o "p;output_board_interactive/board_interactive.sof@1"
+\end{lstlisting}
+Program only when cable 1 / device 1 matches \code{jtagconfig}. Use a known working compiled SOF; do not add Signal Tap or recompile during the meeting unless necessary.
+\textbf{Run operations from the project directory.}
+\begin{lstlisting}
+cd ~/Documents/DSD/Configurable_FPGA_calculator/DSP_interactive
+python3 interactive/host/dsp_cli.py mul --width 8 --unsigned 13 5
+python3 interactive/host/dsp_cli.py mul --width 128 --unsigned 13 5
+python3 interactive/host/dsp_cli.py mul --width 16 -- -13 5
+python3 interactive/host/dsp_cli.py div --width 8 -- -13 3
+python3 interactive/host/dsp_cli.py div --width 8 13 0
+python3 interactive/host/dsp_cli.py matrix interactive/host/example_matrix.json
+\end{lstlisting}
+Expected products: 65, 65, $-65$; signed division: quotient $-4$, remainder $-1$; division by zero: flag asserted. The CLI independently prints CHECK: MATCH for correct normal or expected exception behavior.
+\textbf{In Quartus.} Processing $\rightarrow$ Start $\rightarrow$ Start Analysis \& Elaboration, if needed. Tools $\rightarrow$ Netlist Viewers $\rightarrow$ RTL Viewer. Expand \code{controller} to see \code{mul}, \code{div}, \code{mat}. Open existing Compilation Report $\rightarrow$ Fitter Summary and Resource Utilization by Entity; Timing Analyzer $\rightarrow$ Setup/Hold/Fmax Summary.
+\par\noindent\begin{tabularx}{\linewidth}{P{58mm}Y}
+\toprule Earlier integrated build & Recorded value \\ \midrule
+Logic elements & 10,485 / 22,320 (47\%)\\
+Combinational functions / registers & 8,780 / 5,943 (39\% / 27\%; overlap)\\
+Embedded 9-bit multipliers & 0 / 132; no block RAM or PLLs\\
+Worst setup / hold slack & +0.394 ns / +0.178 ns\\
+Fmax & Path estimate $1000/(20-0.394)\approx51.00$ MHz; verify actual report\\
+\bottomrule
+\end{tabularx}\par
+\textbf{Phone camera.} Show LED3 heartbeat; KEY0 clears state when idle; LED0 valid result; LED1 error or exception; LED2 busy (often too fast to see). Let the evaluator choose inputs. Share the terminal while the board is visible.
+\callout{\textbf{Timing scope.} Core latency excludes host and JTAG overhead. Report Fmax from the actual fitted build and operating corners. Previous reserved JTAG ports lacked external I/O delay constraints.}
+\newpage
+\heading{06 / QUICK LOOKUP}{Source and communication reference}
+\textbf{Other project files:}
+\par\noindent\begin{tabularx}{\linewidth}{P{75mm}Y}
+\toprule Path (under DSP\_interactive/) & Responsibility \\ \midrule
+\code{interactive/host/}\newline\code{dsp\_cli.py} & Python inputs, packets, readback and independent checks.\\
+\code{interactive/host/}\newline\code{jtag\_bridge.tcl} & Stage packet, toggle command, await Ack and retrieve probe.\\
+\code{interactive/quartus/}\newline\code{interactive.sdc} & 20 ns clock and timing exceptions.\\
+\code{rtl/}\newline\code{board\_selftest.sv} & Separate fixed-input self-test top level.\\
+\code{tb/}\newline\code{tb\_integer.sv} & Integer functional simulation regression.\\
+\code{tb/}\newline\code{tb\_matrix.sv} & Matrix and lane-count simulation checks.\\
+\code{tb/}\newline\code{tb\_board.sv} & Standalone board self-test simulation.\\
+\code{interactive/tb/}\newline\code{tb\_command.sv} & Command controller simulation and reset checks.\\
+\bottomrule
+\end{tabularx}\par
+\textbf{64-bit source packet (PC to FPGA).}
+\begin{center}
+\begin{tabular}{lllll}
+\toprule 63 & 62:44 & 43:40 & 39:32 & 31:0\\ \midrule
+Toggle & Reserved 0 & Opcode & Address & Payload (32 bits)\\
+\bottomrule
+\end{tabular}
+\end{center}
+\textbf{64-bit probe:} bit 63 Ack; 62 Busy; 61 Err; 60 Div0; 59 Ovf; 58 Valid; 57 Ready; 56 reserved; 55:40 magic \code{0xD5D1}; 39:35 reserved; 34:0 data.
+\par\noindent\begin{tabularx}{\linewidth}{P{28mm}Y}
+\toprule Opcode & Action \\ \midrule
+0, 8 & Version query, clear state\\
+1 & Write integer A (addresses 0--3), B (4--7), or configuration (8)\\
+2, 3 & Start integer multiply, divide\\
+4, 5, 6 & Load matrix A, load matrix B, run matrix multiplication\\
+7 & Read product (0--7), quotient (8--11), remainder (12--15), matrix result (32--80)\\
+\bottomrule
+\end{tabularx}\par
+\textbf{Handshake:} host stages packet with old toggle, waits at least 1 ms, flips toggle and holds packet. Controller detects \code{source\_sync[63] != ack}, passes through SETTLE, CAPTURE and EXECUTE, waits for the required result, then updates Ack in FINISH. Two sampling registers reduce metastability propagation; stable host-held payload supplies the bundled-data guarantee.
+\textbf{Follow along interactively.} Open the companion \href{https://github.com/DulanaPiti/Configurable_FPGA_calculator/blob/main/docs/FPGA_Architecture_Explorer.html}{FPGA Architecture Explorer} offline in a browser after downloading it from GitHub. Select System flow, Multiplier, Divider or Matrix multiplier. It is an educational browser model, separate from actual FPGA execution.
+\par\textcolor{muted}{Repository: \href{https://github.com/DulanaPiti/Configurable_FPGA_calculator}{DulanaPiti/Configurable\_FPGA\_calculator}. For source locations, see page 1.}
+\end{document}

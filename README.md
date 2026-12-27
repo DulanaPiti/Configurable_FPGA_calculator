@@ -6,6 +6,12 @@ The repository contains an automatic board self-test project and an interactive 
 
 ## Learn the hardware in Quartus
 
+### Evaluation quick reference and interactive explorer
+
+- [Six-page evaluation reference (PDF)](docs/FPGA_Evaluation_Reference.pdf) — SystemVerilog file map, architecture, register widths, clock-by-clock integer and matrix examples, terminal demonstrations, and timing/resource checks.
+- [LaTeX source](docs/FPGA_Evaluation_Reference.tex) — compile with `pdflatex FPGA_Evaluation_Reference.tex`.
+- [Interactive architecture explorer (HTML)](docs/FPGA_Architecture_Explorer.html) — download the raw HTML and open it in a browser. Four interactive views cover system flow, integer multiplication, division, and matrix multiplication with editable inputs and clock-by-clock register values. The explorer is an educational model; actual FPGA execution uses the Python CLI and JTAG.
+
 The [31-page guide](docs/FPGA_Guide.pdf) includes clock-by-clock examples (pp. 4–16), the SystemVerilog hierarchy and a terminal-to-register width change (pp. 17–19), a Quartus desktop walkthrough (pp. 20–25), and a comparison with a systolic array (p. 26). Page 28 explains the five slowest reported multiplier setup paths from the December 26 build. Pages 29–31 trace terminal inputs through the source files, show core register changes and explain shift widths, guard bits and sign extension.
 
 From the repository root, open the interactive project in Quartus Prime Lite 23.1 on Ubuntu.
