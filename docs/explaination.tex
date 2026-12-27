@@ -1,0 +1,664 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=18mm,top=20mm,bottom=19mm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,booktabs,tabularx,array,amsmath,amssymb,tikz,xcolor,microtype,hyperref,fancyhdr,listings}
+\usetikzlibrary{positioning,arrows.meta}
+\definecolor{navy}{HTML}{17243D}
+\definecolor{teal}{HTML}{087E72}
+\definecolor{pale}{HTML}{E5F4F1}
+\definecolor{bluepale}{HTML}{E7EFFA}
+\definecolor{goldpale}{HTML}{FFF1D4}
+\definecolor{muted}{HTML}{526578}
+\definecolor{red}{HTML}{B64037}
+\color{navy}
+\hypersetup{colorlinks=true,urlcolor=teal,linkcolor=teal,pdftitle={Configurable FPGA Calculator - Page-by-page Explanation},pdfauthor={Dulana Pitiwaduge}}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small\textcolor{muted}{DSD INDIVIDUAL EVALUATION}}
+\rhead{\small\textcolor{muted}{DE0-NANO / 50 MHz}}
+\cfoot{\small\textcolor{muted}{Dulana Pitiwaduge \quad | \quad Presentation page \thepage\ of 22}}
+\setlength{\headheight}{14pt}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.22}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\slide}[3]{\ifnum#1>1\clearpage\fi\label{slide:#1}{\small\bfseries\textcolor{teal}{PRESENTATION PAGE #1 / #3}}\par{\LARGE\bfseries #2}\par\vspace{1mm}\textcolor{teal}{\rule{\linewidth}{1pt}}\par}
+\newcommand{\sub}[1]{\par\vspace{2mm}{\large\bfseries\textcolor{teal}{#1}}\par}
+\newcommand{\key}[1]{\par\vspace{2mm}\noindent\colorbox{pale}{\parbox{\dimexpr\linewidth-2\fboxsep}{\textbf{Remember:} #1}}\par}
+\newcommand{\viva}[2]{\par\vspace{2mm}\textbf{If asked: #1}\par #2}
+\newcommand{\democue}[1]{\par\vspace{2mm}{\small\textcolor{muted}{\textbf{What to point to or demonstrate:} #1}}\par}
+\newcommand{\code}[1]{\texttt{#1}}
+\lstset{basicstyle=\ttfamily\small,breaklines=true,columns=fullflexible,backgroundcolor=\color{bluepale},frame=none,xleftmargin=2mm,xrightmargin=2mm,aboveskip=5pt,belowskip=5pt}
+\tikzset{block/.style={draw=teal,rounded corners=3pt,fill=pale,align=center,minimum height=10mm,inner sep=5pt,font=\small},arrow/.style={-{Latex[length=2mm]},thick,draw=teal}}
+\begin{document}
+
+\slide{1}{Configurable FPGA Calculator}{PROJECT OVERVIEW}
+\textbf{Study guide for the 22-slide presentation.} This document explains the underlying concepts rather than giving a speech to memorize. Read the pages alongside your Canva presentation; the PDF page number matches the slide number.
+\sub{What have you built?}
+A calculator implemented as custom digital hardware on the Terasic DE0-Nano. It has three arithmetic engines that operate inside the FPGA: integer multiplication, integer division and signed matrix multiplication. A laptop supplies inputs and receives outputs through JTAG.
+\begin{center}
+\par\noindent\begin{tabularx}{\linewidth}{P{57mm}Y}\toprule
+\textbf{Parameter}&\textbf{Value}\\\midrule
+FPGA & Cyclone IV E EP4CE22F17C6N\\
+Board clock & 50 MHz ($20\,\mathrm{ns}$ period)\\
+Integer operand widths & 8, 16, 32, 64, 128 bits\\
+Maximum integer product & 256 bits\\
+Matrix dimensions & $3\times3$, $5\times5$, $7\times7$\\
+Matrix element width & Signed 16 bits\\
+Hardware language & SystemVerilog\\
+PC interaction & Python, Tcl, USB-Blaster / JTAG\\\bottomrule
+\end{tabularx}\par
+\end{center}
+\sub{How to use this document}
+\par\noindent\begin{tabularx}{\linewidth}{P{26mm}Y}
+Pages 2--5 & System architecture, source files and runtime bit-width selection.\\
+Pages 6--9 & Integer multiplier and divider, registers and clock-by-clock examples.\\
+Pages 10--12 & Matrix engine, pipeline and arithmetic comparison.\\
+Pages 13--15 & Command packets, synchronization and physical LEDs.\\
+Pages 16--21 & Latency, performance improvements, utilization, timing and Fmax.\\
+Page 22 & Live evaluation commands and Quartus demonstration.\\
+\end{tabularx}\par
+\key{A single programmed hardware design supports all the selectable integer bit widths. The FPGA runs arithmetic in hardware; Python is a communication and independent verification layer.}
+\democue{Introduce the board and select the five widths on the opening slide. Source: uploaded \emph{Configurable FPGA Calculator -- Visual Redesign (3).pdf}, the project README and previously prepared evaluation references. Recorded results refer to documented builds, not a new live measurement.}
+
+\slide{2}{How the laptop and FPGA work together}{SYSTEM ARCHITECTURE}
+\begin{center}
+\begin{tikzpicture}[node distance=5mm]
+\node[block,fill=bluepale,minimum width=115mm](pc){Laptop: Python application (inputs, independent reference checks)};
+\node[block,below=of pc,minimum width=100mm](j){USB-Blaster / JTAG and 64-bit source/probe mailbox};
+\node[block,below=of j,minimum width=100mm](c){FPGA command controller (decode, store operands, start engines)};
+\node[block,below=10mm of c,xshift=-52mm,minimum width=45mm](m){Integer multiplier\\shift-and-add};
+\node[block,below=10mm of c,minimum width=45mm](d){Integer divider\\binary long division};
+\node[block,below=10mm of c,xshift=52mm,minimum width=45mm](a){Matrix engine\\pipelined dot products};
+\draw[<->,thick,teal](pc)--(j);\draw[<->,thick,teal](j)--(c);
+\draw[arrow](c.south)--++(0,-4mm)-|(m.north);\draw[arrow](c)--(d);\draw[arrow](c.south)--++(0,-4mm)-|(a.north);
+\end{tikzpicture}
+\end{center}
+\sub{Example: enter 13 multiplied by 5}
+\begin{enumerate}
+\item Python validates the selected width and operands. It creates operand-load and configuration packets.
+\item The Tcl bridge transmits the packets over the USB-Blaster connection.
+\item The controller stores the two operands and selects the multiplication engine.
+\item The multiplier computes 65 using FPGA registers, an adder and shift logic.
+\item The controller exposes the result for readback, and the PC reconstructs the returned words.
+\item Python independently calculates the reference result and prints \code{CHECK: MATCH} if they agree.
+\end{enumerate}
+\viva{Is the laptop doing the real calculation?}{Python computes a separate reference for verification, but the hardware value displayed by the CLI is read from the FPGA mailbox. The arithmetic engines are SystemVerilog hardware, not software running on a soft CPU.}
+\democue{Trace the architecture in the presentation, then demonstrate an evaluator-selected input in the terminal.}
+
+\slide{3}{What each SystemVerilog file does}{SOURCE FILE MAP}
+\textbf{All locations below are relative to \code{DSP\_interactive/}.} The interactive project has its own arithmetic cores. Editing the earlier standalone project's cores does not update this build.
+\par\noindent\begin{tabularx}{\linewidth}{P{48mm}P{43mm}Y}\toprule
+\textbf{File}&\textbf{Directory}&\textbf{Responsibility}\\\midrule
+\code{board\_interactive.sv}&\code{interactive/rtl/}&Physical top level: clock, reset, LEDs, source/probe IP.\\
+\code{dsp\_command.sv}&\code{interactive/rtl/}&Command decoder, handshake FSM, input and configuration registers, start and result selection.\\
+\code{int\_multiplier.sv}&\code{rtl/}&Shift-and-add integer multiplication.\\
+\code{int\_divider.sv}&\code{rtl/}&Binary long division, quotient, remainder and exceptions.\\
+\code{matrix\_multiplier.sv}&\code{rtl/}&Matrix storage, scheduling, input/product registers and sums.\\
+\code{mul\_tree.sv}&\code{rtl/}&Combinational balanced partial-product tree.\\
+\code{dsp\_cli.py}&\code{interactive/host/}&User input, packet construction, result reconstruction and independent checks.\\
+\code{jtag\_bridge.tcl}&\code{interactive/host/}&JTAG discovery, write toggle and acknowledgement polling.\\
+\code{interactive.sdc}&\code{interactive/quartus/}&Timing constraints for the fitted circuit.\\\bottomrule
+\end{tabularx}\par
+\sub{System hierarchy in RTL Viewer}
+\begin{lstlisting}
+board_interactive
+  controller
+    mul
+    div
+    mat
+      lanes[0].mult
+\end{lstlisting}
+Instances are the named hardware blocks in the design hierarchy; a module is the reusable SystemVerilog definition. Quartus may optimize logic when synthesizing the hierarchy.
+\key{The board wrapper connects physical and JTAG signals. The controller coordinates the three engines. The arithmetic modules calculate results.}
+\democue{In Quartus, open Tools $\rightarrow$ Netlist Viewers $\rightarrow$ RTL Viewer and expand the controller.}
+
+\slide{4}{One fixed circuit, five selectable bit widths}{CONFIGURATION REGISTER}
+The host loads configuration with opcode 1 at address 8. The fields are interpreted by the command controller.
+\begin{center}
+\begin{tikzpicture}
+\foreach \b/\x in {7/0,6/1,5/2,4/3,3/4,2/5,1/6,0/7}{
+\ifnum\b>5\def\fc{black!8}\else\ifnum\b>3\def\fc{pale}\else\ifnum\b=3\def\fc{goldpale}\else\def\fc{bluepale}\fi\fi\fi
+\node[draw=muted,fill=\fc,minimum width=18mm,minimum height=13mm] at (\x*1.8,0){\b};}
+\node[font=\small] at (.9,-1.0){Reserved};
+\node[font=\small] at (4.5,-1.0){Matrix size};
+\node[font=\small] at (7.2,-1.0){Signed};
+\node[font=\small] at (10.8,-1.0){Width selection};
+\end{tikzpicture}
+\end{center}
+\begin{center}
+\begin{tabular}{lccc}\toprule
+Width $N$ & \code{width\_sel} & Active bits & Sign bit\\\midrule
+8 & 000 & 7:0 & 7\\
+16 & 001 & 15:0 & 15\\
+32 & 010 & 31:0 & 31\\
+64 & 011 & 63:0 & 63\\
+128 & 100 & 127:0 & 127\\\bottomrule
+\end{tabular}
+\end{center}
+\sub{What happens after selecting a width?}
+\begin{enumerate}
+\item Decode the selection into $N$.
+\item Mask away bits above $N-1$; the mask is mathematically $2^N-1$ (all 128 bits set at $N=128$).
+\item In signed mode, interpret bit $N-1$ as the sign. Convert operands to magnitudes for the arithmetic.
+\item Load the iteration counter with $N$ and start the selected engine.
+\end{enumerate}
+The matrix size selector is independent; it chooses the dimension, not the integer operand width. Values 3, 5 and 7 represent the supported square matrix dimensions.
+\key{Width selection is a control signal, not a new hardware description.}
+
+\slide{5}{What changes live and what stays fixed}{RUNTIME VS BUILD-TIME}
+\begin{center}
+\begin{tikzpicture}[x=.115cm,y=.68cm]
+\foreach \n/\y in {8/4,16/3,32/2,64/1,128/0}{
+\fill[black!12] (0,\y) rectangle (128,\y+.55);
+\fill[teal!75] ({128-\n},\y) rectangle (128,\y+.55);
+\node[anchor=east,font=\small] at (-3,\y+.275){\n\ bits};
+}
+\node[anchor=west,font=\small] at (0,4.85){Bit 127};
+\node[anchor=east,font=\small] at (128,4.85){Bit 0};
+\end{tikzpicture}
+\end{center}
+The gray region is still part of the physical register; it is simply outside the active operand width. The mask controls the data. The iteration counter controls runtime. At 8 bits, the multiplier performs 8 iterations; at 128 bits, it performs 128.
+\par\noindent\begin{tabularx}{\linewidth}{Y Y}\toprule
+\textbf{Changes during execution}&\textbf{Fixed when Quartus compiles}\\\midrule
+Width, sign bit, signed/unsigned mode&Register declaration widths, adders, comparators and routing\\
+Operand values, active bits, counter value&Physical resource utilization and board clock\\
+Matrix size selection&Matrix element width $E=16$\\
+&\code{STEPS=1}, \code{LANES=1} in deployed design\\\bottomrule
+\end{tabularx}\par
+\sub{Why not create one circuit for every bit width?}
+That would duplicate hardware or require separate programming images. The configurable design uses a common datapath and control signals so it can support several precisions without reprogramming.
+\viva{Can you show an 8-bit physical circuit and a 128-bit physical circuit in RTL Viewer?}{No: the same synthesized circuit supports both. I can show the width decode, masking and iteration counter in RTL/source, and run the same operation twice at different widths without programming again.}
+\key{Changing a runtime width does not remove any logic elements from the FPGA. Changing a build-time parameter may require synthesis, fitting and a new SOF.}
+
+\slide{6}{How the integer multiplier works}{SHIFT-AND-ADD DATAPATH}
+\begin{center}
+\begin{tikzpicture}[node distance=5mm]
+\node[block,minimum width=50mm](a){\code{mcand} (256 bits)\\shift left};
+\node[block,fill=goldpale,right=24mm of a,minimum width=50mm](b){\code{mplier} (128 bits)\\shift right};
+\node[block,below=of a,xshift=37mm,minimum width=60mm](s){Select \code{mcand} or zero\\from \code{mplier[0]}};
+\node[block,fill=bluepale,below=of s,minimum width=55mm](add){256-bit adder};
+\node[block,below=of add,minimum width=55mm](acc){\code{acc}: 256-bit sum};
+\node[block,below=of acc,minimum width=55mm](p){\code{product}: restore sign};
+\draw[arrow](a.south)|-(s.west);\draw[arrow](b.south)|-(s.east);\draw[arrow](s)--(add);\draw[arrow](add)--(acc);\draw[arrow](acc)--(p);
+\draw[arrow](acc.east)--++(15mm,0)|-(add.east);
+\end{tikzpicture}
+\end{center}
+\par\noindent\begin{tabularx}{\linewidth}{P{33mm}P{24mm}Y}\toprule
+Register&Width&Purpose\\\midrule
+\code{mcand}&256&Shifted multiplicand / potential partial product.\\
+\code{mplier}&128&Multiplier bits, consumed from the right.\\
+\code{acc}&256&Sum of all selected partial products.\\
+\code{left}&Counter&Decrement after each iteration.\\
+\code{neg}&1&XOR of input signs; restore final sign.\\
+\code{product}&256&Completed result.\\\bottomrule
+\end{tabularx}\par
+\sub{Why twice the width?}
+$255\times255=65,025$ requires 16 bits even though each input is 8 bits. Two $N$-bit inputs may require $2N$ bits for their product; the maximum supported $N=128$ therefore requires 256 bits in the shifted multiplicand, accumulator and result. The earlier animation drew only the low bits for clarity.
+\key{One iteration: if the lowest multiplier bit equals 1, add the multiplicand; shift the multiplicand left, multiplier right and decrement the counter.}
+
+\slide{7}{Multiplier example: 13 multiplied by 5}{CLOCK BY CLOCK}
+The multiplier is 5 in binary: \code{00000101}. The rightmost bit has weight 1, the next bit weight 2, and the third bit weight 4. Thus $5=1+4$ and $13\times5=13+(13\times4)=65$.
+\begin{center}
+\begin{tabular}{rrrrrl}\toprule
+Clock&mcand&mplier&Bit 0&New acc&Action\\\midrule
+1&13&5&1&13&Add 13\\
+2&26&2&0&13&Skip\\
+3&52&1&1&65&Add 52\\
+4&104&0&0&65&Skip\\
+5&208&0&0&65&Skip\\
+6&416&0&0&65&Skip\\
+7&832&0&0&65&Skip\\
+8&1664&0&0&65&Finish\\\bottomrule
+\end{tabular}
+\end{center}
+The table shows the multiplicand and multiplier values available before each iteration, and the accumulator after the iteration. The 256-bit multiplicand can keep growing as it shifts. Eight-bit mode refers to the input width and iteration count, not the physical width of the partial-product register.
+\sub{Signed multiplication and the neg register}
+\par\noindent\begin{tabularx}{\linewidth}{Y Y c Y}\toprule
+A sign&B sign&\code{neg}&Result sign\\\midrule
+Positive&Positive&0&Positive\\
+Positive&Negative&1&Negative\\
+Negative&Positive&1&Negative\\
+Negative&Negative&0&Positive\\\bottomrule
+\end{tabularx}\par
+The design masks to the selected width, determines the sign from bit $N-1$ in signed mode, converts to positive magnitudes and remembers $\text{neg}=\text{sign}(A)\oplus\text{sign}(B)$. For $-13\times5$, the same datapath computes 65 and the completed product is negated to $-65$.
+\viva{Why continue for eight clocks if the answer appears after three?}{The iteration count controls completion, not whether mplier becomes zero. Remaining additions are skipped when its low bit is zero.}
+\democue{Run 13 times 5 at 8 and 128 bits. Identical result, different core iteration count.}
+
+\slide{8}{How the integer divider works}{COMPARE-BEFORE-SUBTRACT LONG DIVISION}
+The divider uses binary long division. It constructs a trial remainder by bringing in the next most significant active dividend bit. If the divisor fits, subtract it and append quotient bit 1; otherwise keep the trial and append bit 0.
+\begin{center}
+\begin{tikzpicture}[node distance=5mm]
+\node[block](q){Next active dividend bit: \code{q[N-1]}};
+\node[block,below=of q,minimum width=96mm](t){Trial remainder $T=(2R)+\mathrm{next\ bit}$};
+\node[block,below=of t,minimum width=80mm](cmp){Does $T\geq\mathrm{den}$?};
+\node[block,below=8mm of cmp,xshift=-35mm,minimum width=60mm](yes){Yes: $R=T-\mathrm{den}$\\Append quotient bit 1};
+\node[block,fill=goldpale,below=8mm of cmp,xshift=35mm,minimum width=60mm](no){No: $R=T$\\Append quotient bit 0};
+\draw[arrow](q)--(t);\draw[arrow](t)--(cmp);\draw[arrow](cmp.south)-|(yes.north);\draw[arrow](cmp.south)-|(no.north);
+\end{tikzpicture}
+\end{center}
+\par\noindent\begin{tabularx}{\linewidth}{P{28mm}P{20mm}Y}\toprule
+Register&Width&Role\\\midrule
+\code{q}&128&Dividend magnitude initially; becomes quotient. Shift left and insert quotient bit within selected $N$.\\
+\code{den}&128&Divisor magnitude, held stable.\\
+\code{remreg}&129&Partial remainder; one extra bit accommodates the trial left shift.\\
+\code{negq}&1&Quotient sign = XOR of operand signs.\\
+\code{negr}&1&Remainder sign = dividend sign.\\
+\code{left}&Counter&Remaining bit iterations.\\\bottomrule
+\end{tabularx}\par
+\sub{Why compare before subtracting?}
+The conventional restoring concept tests a subtraction and restores if it does not fit. This implementation compares first and only subtracts if appropriate. The counter processes all $N$ bits, then a separate clock applies final signs.
+\key{For ordinary operations the divider needs $N+1$ core clocks. Divide-by-zero and signed overflow are special cases.}
+
+\slide{9}{Signed width and 13 divided by 3}{BINARY LONG DIVISION EXAMPLE}
+\sub{How does the sign depend on width?}
+Signed 8-bit \code{11111111} is $-1$. Signed 16-bit \code{00000000 11111111} is $+255$. The same low bits mean different numbers because the position of the sign bit changes.
+\sub{Example: divide 13 by 3 in 8-bit mode}
+Dividend 13 is \code{00001101}. The next digit comes from the active MSB. The table shows the trial and remainder after the subtraction decision.
+\begin{center}
+\begin{tabular}{rrrrrl}\toprule
+Clock&Input bit&Trial&Quotient bit&New remainder&Decision\\\midrule
+1--4&0&0&0&0&Skip\\
+5&1&1&0&1&Skip\\
+6&1&3&1&0&Subtract 3\\
+7&0&0&0&0&Skip\\
+8&1&1&0&1&Skip\\
+9&--&--&--&1&Finalize signs\\\bottomrule
+\end{tabular}
+\end{center}
+The quotient bits are \code{00000100}, giving 4. The remainder is 1. Check $13=3\times4+1$.
+\sub{Signed cases and exceptions}
+\par\noindent\begin{tabularx}{\linewidth}{Y Y}\toprule
+Input&Expected behavior\\\midrule
+$-13\div3$&Quotient $-4$, remainder $-1$\\
+$13\div(-3)$&Quotient $-4$, remainder $1$\\
+$13\div0$&Divide-by-zero flag (exception result)\\
+$-128\div(-1)$ at signed 8 bits&Overflow flag; wrapped quotient $-128$\\\bottomrule
+\end{tabularx}\par
+Signed division truncates toward zero. The remainder follows the dividend sign. If the signed minimum divided by $-1$ exceeds the positive range, the hardware flags overflow.
+\viva{What happens in 128-bit division?}{Same registers and algorithm, but the active dividend starts at bit 127 and the counter processes 128 bits. Ordinary division finishes after 129 core clocks.}
+
+\slide{10}{How the matrix lane works}{PIPELINED MULTIPLY AND ACCUMULATE}
+An output cell is a dot product between one row of A and one column of B:
+\[
+C_{ij}=\sum_{k=0}^{M-1}A_{ik}B_{kj}.
+\]
+\begin{center}
+\begin{tikzpicture}[node distance=5mm]
+\node[block,minimum width=110mm](m){\code{mem\_a}, \code{mem\_b}: 49 slots each, row stride 7};
+\node[block,fill=bluepale,below=of m,minimum width=110mm](i){\code{am\_reg}, \code{bm\_reg} (16 bits), \code{sign\_reg} (1 bit)};
+\node[block,fill=goldpale,below=of i,minimum width=110mm](tree){\code{mul\_tree.sv}: 16 partial products $\rightarrow$ 8 $\rightarrow$ 4 $\rightarrow$ 2 $\rightarrow$ 1};
+\node[block,fill=bluepale,below=of tree,minimum width=110mm](p){\code{preg}: 32-bit signed product};
+\node[block,below=of p,minimum width=110mm](acc){\code{acc}: 35-bit sum $\rightarrow$ \code{mem\_c}: 35-bit cell};
+\draw[arrow](m)--(i);\draw[arrow](i)--(tree);\draw[arrow](tree)--(p);\draw[arrow](p)--(acc);
+\end{tikzpicture}
+\end{center}
+\par\noindent\begin{tabularx}{\linewidth}{P{38mm}Y}\toprule
+Register & Meaning\\\midrule
+\code{mem\_a}, \code{mem\_b}&49 signed 16-bit input slots per matrix. Address $7r+c$.\\
+\code{am\_reg}, \code{bm\_reg}&Hold the 16-bit magnitudes of the current element pair.\\
+\code{sign\_reg}&Saved product sign for that pair.\\
+\code{preg}&32-bit signed product from the tree.\\
+\code{acc}, \code{mem\_c}&35-bit running sum and each output cell.\\\bottomrule
+\end{tabularx}\par
+\sub{Why 35 bits?}
+A 16-bit by 16-bit product needs a full 32-bit product container. A dot product can sum up to seven of those. $\lceil\log_2 7\rceil=3$ guard bits give $32+3=35$ bits. The four adder-tree levels are combinational, between registered stages, rather than four separate clock cycles.
+\key{Matrix values are always signed 16 bits, independent of the integer width setting. The fitted storage uses logic/registers, not dedicated block RAM.}
+
+\slide{11}{Matrix example: calculating one output cell}{FIVE-CLOCK PIPELINE}
+Consider the first row of A and first column of B:
+\[
+\underbrace{[1,\ -2,\ 3]}_{\text{row}}\cdot
+\underbrace{[4,\ 5,\ 6]}_{\text{column}}
+=4-10+18=12.
+\]
+\begin{center}
+\begin{tabular}{clrrrr}\toprule
+Clock&Pair loaded&Saved sign&New preg&New acc&Output\\\midrule
+1&1, 4&+&0&0&--\\
+2&2, 5&$-$&4&0&--\\
+3&3, 6&+&$-10$&4&--\\
+4&Drain&--&18&$-6$&--\\
+5&Write / reset&--&18 (held)&0&12\\\bottomrule
+\end{tabular}
+\end{center}
+\sub{Why do the product and accumulator appear one clock apart?}
+Each register receives its new value at the clock edge. The accumulator reads the previous value of \code{preg}, while the product stage writes a new value. This is what lets work overlap.
+\begin{center}
+\begin{tikzpicture}
+\foreach \r/\lbl in {0/Load,1/Multiply,2/Accumulate}{\node[anchor=east,font=\small] at (0,-\r*.7){\lbl};}
+\foreach \i in {1,...,5}{\node[font=\small] at (\i*2.5,.5){Clock \i};}
+\foreach \i/\r/\t in {1/0/1x4,2/0/2x5,3/0/3x6,2/1/4,3/1/-10,4/1/18,3/2/4,4/2/-6,5/2/12 write}{
+\node[draw=teal,fill=pale,rounded corners=2pt,minimum width=22mm,minimum height=6mm,font=\small] at (\i*2.5,-\r*.7){\t};}
+\end{tikzpicture}
+\end{center}
+For $M=3$, each cell requires three pairs plus two pipeline fill/drain clocks, totaling five. The deployed one-lane core repeats the cell calculation across all $M^2$ output cells.
+\begin{center}
+\begin{tabular}{lrrr}\toprule
+Dimension&Cells&Clocks/cell&Total clocks\\\midrule
+$3\times3$&9&5&45\\
+$5\times5$&25&7&175\\
+$7\times7$&49&9&441\\\bottomrule
+\end{tabular}
+\end{center}
+\key{Core latency is $M^2(M+2)$ for the deployed single lane. A 7 by 7 multiplication uses the same hardware as a 3 by 3 multiplication, with more scheduled work.}
+
+\slide{12}{Comparing the three hardware engines}{ARCHITECTURE SUMMARY}
+\par\noindent\begin{tabularx}{\linewidth}{P{31mm}Y Y Y}\toprule
+Feature&Integer multiplier&Integer divider&Matrix multiplier\\\midrule
+Algorithm&Radix-2 shift and add&Radix-2 compare-before-subtract&Pipelined dot products using balanced adder tree\\
+Input sizes&8--128 bits&8--128 bits&Signed 16-bit cells; $3,5,7$ dimensions\\
+Main operation&Addition and shifts&Comparison, subtraction and shifts&16-bit multiply and accumulate\\
+Registers&\code{mcand}, \code{mplier}, \code{acc}&\code{q}, \code{den}, \code{remreg}&\code{am\_reg}, \code{bm\_reg}, \code{preg}, \code{acc}\\
+Sign handling&\code{neg}&\code{negq}, \code{negr}&\code{sign\_reg} for each pair\\
+Build parameter&\code{STEPS=1}&\code{STEPS=1}&\code{LANES=1}, \code{E=16}\\
+Core clocks&$N$&$N+1$ (normal)&$M^2(M+2)$\\
+Result&256-bit product&128-bit quotient and remainder&35-bit signed cell\\\bottomrule
+\end{tabularx}\par
+\sub{Which one is parallel and which one is sequential?}
+\textbf{Integer multiplier/divider:} one bit iteration per clock in the deployed build. The same arithmetic hardware is repeatedly used, which minimizes logic duplication.
+\par\textbf{Matrix lane:} combinational partial products are reduced by a balanced tree within a pipeline stage. Registers separate input capture, product and accumulation. One shared lane handles all output cells.
+\sub{Which parameters control latency?}
+Integer bit width $N$ sets the number of bit iterations. Matrix dimension $M$ determines the number of output cells and the number of products in each cell. Core cycles exclude the JTAG and host-command overhead.
+\key{There are three different datapaths because the arithmetic operations have different computational needs. All three engines coexist in the same FPGA image.}
+
+\slide{13}{How commands and numbers travel by JTAG}{64-BIT MAILBOX}
+\begin{center}
+\begin{tikzpicture}[font=\small]
+\foreach \x/\w/\name/\bits/\fc in {0/2.2/Toggle/63/goldpale,2.2/2.8/Reserved/62:44/black!8,5/3/Opcode/43:40/pale,8/3/Address/39:32/goldpale,11/4.5/Payload/31:0/bluepale}{
+\node[draw=muted,fill=\fc,minimum height=13mm,minimum width=\w cm,align=center] at (\x+\w/2,0){\name\\\bits};}
+\node[anchor=west,font=\bfseries] at (0,.95){Source packet: laptop to FPGA};
+\foreach \x/\w/\name/\bits/\fc in {0/2.2/Ack/63/goldpale,2.2/4.5/Status/62:57/goldpale,6.7/3.6/Magic D5D1/55:40/pale,10.3/5.2/Returned data/34:0/bluepale}{
+\node[draw=muted,fill=\fc,minimum height=13mm,minimum width=\w cm,align=center] at (\x+\w/2,-2.4){\name\\\bits};}
+\node[anchor=west,font=\bfseries] at (0,-1.45){Probe packet: FPGA to laptop};
+\end{tikzpicture}
+\end{center}
+\textit{Fields are schematic, not drawn to scale. Reserved reply bits 56 and 39:35 are omitted.} The source carries a 32-bit payload. To send 128 bits, split an operand into four words, least significant word first.
+\begin{center}
+\begin{tabular}{ccccc}\toprule
+Word&0&1&2&3\\\midrule
+Operand bits&31:0&63:32&95:64&127:96\\
+A address&0&1&2&3\\
+B address&4&5&6&7\\\bottomrule
+\end{tabular}
+\end{center}
+\par\noindent\begin{tabularx}{\linewidth}{P{25mm}Y P{25mm}Y}\toprule
+Opcode&Function&Opcode&Function\\\midrule
+0&Version query&5&Load matrix B\\
+1&Load A/B/config&6&Run matrix multiply\\
+2&Run multiply&7&Read results\\
+3&Run divide&8&Clear state\\
+4&Load matrix A&&\\\bottomrule
+\end{tabularx}\par
+The configuration slot is address 8. Command 7 reads product words 0--7, quotient/remainder words 8--15 and matrix result slots 32--80. A 35-bit reply can return one full matrix cell. Status bits indicate busy, error, divide-by-zero, overflow, valid and ready.
+\key{The 64-bit mailbox is a transport format, not the integer datapath width.}
+
+\slide{14}{How each command is executed once}{TOGGLE / ACK HANDSHAKE}
+The laptop and FPGA have different timing domains. A packet can remain on the source interface for thousands of FPGA clocks. Without a handshake the FPGA could execute that packet repeatedly.
+\begin{center}
+\par\noindent\begin{tabularx}{\linewidth}{YccY}\toprule
+Event&Toggle&Ack&Meaning\\\midrule
+Initial idle&0&0&No pending command\\
+PC submits first&1&0&New command\\
+FPGA finishes&1&1&Acknowledged\\
+PC submits second&0&1&New command\\
+FPGA finishes&0&0&Idle again\\\bottomrule
+\end{tabularx}\par
+\end{center}
+\sub{Controller state machine}
+\begin{center}
+\begin{tikzpicture}[node distance=4mm]
+\node[block](idle){IDLE};
+\node[block,right=of idle](settle){SETTLE};
+\node[block,right=of settle](cap){CAPTURE};
+\node[block,right=of cap](ex){EXECUTE};
+\node[block,below=of ex](wait){WAIT};
+\node[block,left=of wait](fin){FINISH};
+\draw[arrow](idle)--(settle);\draw[arrow](settle)--(cap);\draw[arrow](cap)--(ex);\draw[arrow](ex)--(wait);\draw[arrow](wait)--(fin);\draw[arrow](fin.west)-|(idle.south);
+\end{tikzpicture}
+\end{center}
+\par\noindent\begin{tabularx}{\linewidth}{P{28mm}Y}
+IDLE&Wait until toggle differs from the acknowledgement.\\
+SETTLE&Allow the command data to stabilize.\\
+CAPTURE&Latch the stable command packet.\\
+EXECUTE&Decode opcode; write/read storage or start arithmetic.\\
+WAIT&Wait for completion if a multi-cycle operation was launched.\\
+FINISH&Match Ack to Toggle; permit the next host command.\\
+\end{tabularx}\par
+\sub{Why synchronization matters}
+The JTAG interface is asynchronous to the 50 MHz core clock. The host stages payload data, waits (about a millisecond in the bridge), toggles the request and holds the packet until Ack. Synchronizer registers reduce metastability risk; the stable-data protocol and settle/capture states protect the multibit transfer. Boot/reset absorbs stale toggle state to avoid replay.
+\key{The mailbox handshake ensures a command is accepted once during normal protocol operation.}
+
+\slide{15}{What the LEDs and reset button indicate}{PHYSICAL BOARD FEEDBACK}
+\par\noindent\begin{tabularx}{\linewidth}{P{22mm}P{32mm}Y}\toprule
+Output&Function&Interpretation\\\midrule
+LED3&Heartbeat&Changes state approximately every 0.67 s; full blink period approximately 1.34 s. Indicates programmed clock logic is running.\\
+LED2&Busy&Asserted during arithmetic. Usually too brief to observe visually.\\
+LED1&Error&Invalid command or arithmetic exception, including divide-by-zero/overflow.\\
+LED0&Result valid&The hardware has an available result. Python separately checks correctness; valid does not mean PASS.\\
+KEY0&Reset&Clears controller state, stored values and relevant status outputs when reset is applied.\\\bottomrule
+\end{tabularx}\par
+\sub{How to demonstrate with your phone camera}
+\begin{enumerate}
+\item Show the physical USB cable, FPGA and heartbeat LED while screen sharing the terminal.
+\item Execute a normal multiplication and point to LED0 when the result is ready.
+\item Run division by zero; inspect the flag in the CLI and LED1.
+\item Press KEY0 when idle to demonstrate that result and error state are cleared.
+\end{enumerate}
+\sub{Why might busy be invisible?}
+At 50 MHz a 128-bit multiplication takes only $2.56\,\mu\mathrm{s}$ of core iteration time; the longest matrix example in the selected configuration takes $8.82\,\mu\mathrm{s}$. Your eyes and phone video cannot reliably resolve such short pulses.
+\viva{Does the heartbeat prove correct arithmetic?}{It proves that the programmed clock logic is active. Stronger proof is a live new input returning through the FPGA mailbox, with CHECK: MATCH, plus the Quartus fitted design and LED signals.}
+\democue{You may see both valid and error asserted for special arithmetic results. The LEDs are status indications, not separate test proofs.}
+
+\slide{16}{How fast each width runs at 50 MHz}{CORE LATENCY}
+The board clock is fixed at $50\,\mathrm{MHz}$:
+\[
+T=\frac{1}{50\times10^6}=20\,\mathrm{ns}.
+\]
+For deployed \code{STEPS=1}, multiply uses $N$ clocks. Ordinary division uses $N+1$ clocks because sign finalization is a separate state.
+\begin{center}
+\begin{tabular}{rrrrr}\toprule
+Width&Multiply clocks&Multiply time&Divide clocks&Divide time\\\midrule
+8&8&160 ns&9&180 ns\\
+16&16&320 ns&17&340 ns\\
+32&32&640 ns&33&660 ns\\
+64&64&1.28 $\mu$s&65&1.30 $\mu$s\\
+128&128&2.56 $\mu$s&129&2.58 $\mu$s\\\bottomrule
+\end{tabular}
+\end{center}
+\begin{center}
+\begin{tikzpicture}[x=4.4cm,y=.65cm]
+\foreach \n/\tm/\td/\y in {8/.16/.18/4,16/.32/.34/3,32/.64/.66/2,64/1.28/1.30/1,128/2.56/2.58/0}{
+\node[anchor=east,font=\small] at (0,\y+.2){\n};
+\fill[teal!80] (0,\y) rectangle (\tm,\y+.22);
+\fill[muted!65] (0,\y+.25) rectangle (\td,\y+.47);
+}
+\draw[muted] (0,-.16)--(2.65,-.16);
+\foreach \t in {0,.5,1,1.5,2,2.5}{\draw[muted] (\t,-.16)--(\t,-.25) node[below,font=\scriptsize]{\t};}
+\node[font=\small] at (1.3,-.85){Core time ($\mu$s)};
+\end{tikzpicture}
+\end{center}
+\textcolor{teal}{\rule{7mm}{2mm}} Multiply \quad \textcolor{muted}{\rule{7mm}{2mm}} Divide
+\sub{Matrix latency at the same board frequency}
+$3\times3$: $45\times20=900$ ns; $5\times5$: $175\times20=3.50\,\mu$s; $7\times7$: $441\times20=8.82\,\mu$s.
+\key{Core arithmetic time excludes operand loading, command handshake, USB/JTAG transactions, process launch, result readback and Python checking. Do not report terminal wall time as arithmetic core latency.}
+
+\slide{17}{Why one step per clock was selected}{AREA / LATENCY TRADE-OFF}
+The integer designs were tested at \code{STEPS=1,2,4,8}. Processing more bits per cycle reduces the cycle count, but multiple operations must be chained in the same combinational path.
+\begin{center}
+\begin{tikzpicture}[node distance=3mm]
+\node[block,fill=bluepale](r){Reg};
+\node[block,right=of r,minimum width=75mm](one){One bit iteration};
+\node[block,fill=bluepale,right=of one](r2){Reg};
+\draw[arrow](r)--(one);\draw[arrow](one)--(r2);
+\node[anchor=east,font=\small] at (r.west){STEPS=1\quad};
+\node[block,fill=bluepale,below=12mm of r](rr){Reg};
+\node[block,fill=goldpale,right=of rr](s1){Step 1};
+\node[block,fill=goldpale,right=of s1](s2){Step 2};
+\node[block,fill=goldpale,right=of s2](s3){Step 3};
+\node[block,fill=goldpale,right=of s3](s4){Step 4};
+\node[block,fill=bluepale,right=of s4](rr2){Reg};
+\draw[arrow](rr)--(s1);\draw[arrow](s1)--(s2);\draw[arrow](s2)--(s3);\draw[arrow](s3)--(s4);\draw[arrow](s4)--(rr2);
+\node[anchor=east,font=\small] at (rr.west){STEPS=4\quad};
+\end{tikzpicture}
+\end{center}
+\begin{center}
+\begin{tabular}{rrrrr}\toprule
+Steps/clock&128-bit mul&128-bit div&Mul ($\mu$s)&Div ($\mu$s)\\\midrule
+1 (chosen)&128&129&2.56&2.58\\
+2&64&65&1.28&1.30\\
+4&32&33&0.64&0.66\\
+8&16&17&0.32&0.34\\\bottomrule
+\end{tabular}
+\end{center}
+These nominal runtimes assume every variant can operate at 50 MHz. Functional simulation establishes correct arithmetic for the tested cases, but it does not independently prove post-fit timing closure.
+\sub{Why choose the slower cycle count?}
+The integrated calculator must fit the FPGA and meet the timing requirement. A one-bit step reuses the arithmetic logic and avoids a long chain of multiple dependent bit iterations. Different \code{STEPS} values are build-time parameters, not user width selections.
+\key{Reducing clock cycles is only helpful if the circuit can meet the desired clock frequency and area budget.}
+
+\slide{18}{How one extra clock fixed timing violations}{PIPELINING AND SIGN FINALIZATION}
+A synchronous datapath has registers at both ends of a combinational path. Data must meet the next register's setup requirement. If the path is too long, Quartus reports negative setup slack.
+\begin{center}
+\begin{tikzpicture}[node distance=3mm]
+\node[block,fill=bluepale](a){Reg};
+\node[block,fill=goldpale,right=of a,minimum width=95mm](b){Long combinational path (timing fails)};
+\node[block,fill=bluepale,right=of b](c){Reg};
+\draw[arrow](a)--(b);\draw[arrow](b)--(c);
+\node[block,fill=bluepale,below=9mm of a](d){Reg};
+\node[block,right=of d,minimum width=36mm](e){Logic part 1};
+\node[block,fill=bluepale,right=of e](f){Reg};
+\node[block,right=of f,minimum width=36mm](g){Logic part 2};
+\node[block,fill=bluepale,right=of g](h){Reg};
+\draw[arrow](d)--(e);\draw[arrow](e)--(f);\draw[arrow](f)--(g);\draw[arrow](g)--(h);
+\end{tikzpicture}
+\end{center}
+\sub{Divider: split sign finalization from the final bit iteration}
+Previously, the final division iteration also performed sign correction. It added an extra arithmetic dependency in the same path. Moving sign restoration into a dedicated clock reduced the critical path.
+\par\noindent\begin{tabularx}{\linewidth}{Yrr}\toprule
+&Before&After\\\midrule
+Setup slack&\textcolor{red}{$-2.409$ ns}&\textcolor{teal}{$+6.175$ ns}\\
+128-bit nominal core time&2.56 $\mu$s&2.58 $\mu$s\\\bottomrule
+\end{tabularx}\par
+Gain: 8.584 ns setup margin. Cost: one cycle (20 ns).
+\sub{Matrix: insert input pipeline registers}
+Previously, matrix memory selection and the partial-product multiplication made a long path. Registering the input magnitudes and sign breaks that path.
+\par\noindent\begin{tabularx}{\linewidth}{Yrr}\toprule
+7-lane matrix&Before&After\\\midrule
+Setup slack&\textcolor{red}{$-2.288$ ns}&\textcolor{teal}{$+3.064$ ns}\\
+7 by 7 cycles&56&63\\\bottomrule
+\end{tabularx}\par
+Gain: 5.352 ns setup margin. Cost: one clock per row group. The failing builds' times are nominal calculations, not verified 50 MHz operation.
+\key{A pipeline register can improve timing closure even when total calculation latency increases.}
+
+\slide{19}{Seven lanes versus one shared lane}{HARDWARE RESOURCE SHARING}
+A lane contains the input registers, multiplication datapath, product register and accumulation logic. Seven lanes calculate several cells in parallel. One lane schedules cells sequentially and reuses this circuit across the matrix.
+\begin{center}
+\begin{tikzpicture}
+\foreach \i in {0,...,6}{\node[block,fill=goldpale,minimum width=19mm] at (\i*2.15,1.6){Lane \the\numexpr\i+1\relax};}
+\node[font=\small,anchor=west] at (0,2.4){Previous parallel matrix engine};
+\node[block,minimum width=32mm] at (6.45,0){One lane};
+\node[font=\small] at (6.45,-.85){Reused for each output cell};
+\end{tikzpicture}
+\end{center}
+\par\noindent\begin{tabularx}{\linewidth}{Yrr}\toprule
+Matrix-only build&7 lanes&1 lane\\\midrule
+Logic elements&18,508 (83\%)&4,998 (22\%)\\
+Registers&3,988&3,484\\
+Setup slack&+3.064 ns&+6.070 ns\\\bottomrule
+\end{tabularx}\par
+\[
+\text{LE reduction}=\frac{18508-4998}{18508}\times100\%=73.0\%.
+\]
+\begin{center}
+\begin{tabular}{lrrrr}\toprule
+Size&7-lane clocks&7-lane time&1-lane clocks&1-lane time\\\midrule
+3 by 3&15&0.30 $\mu$s&45&0.90 $\mu$s\\
+5 by 5&35&0.70 $\mu$s&175&3.50 $\mu$s\\
+7 by 7&63&1.26 $\mu$s&441&8.82 $\mu$s\\\bottomrule
+\end{tabular}
+\end{center}
+With the 7-lane design, up to seven columns can be processed in a row group. With one lane, every cell must run separately. The integrated system needed enough remaining logic for the integer engines and controller.
+\viva{Is the one-lane matrix faster?}{No. It is slower in core latency, but significantly smaller and has better recorded standalone setup margin. Its latency is still very small relative to JTAG interaction time.}
+\key{This is an intentional performance/area trade-off, not an improvement in every metric.}
+
+\slide{20}{How much of the FPGA each build uses}{FITTER REPORT AND RESOURCE UTILIZATION}
+The EP4CE22 provides 22,320 logic elements (LEs). The complete interactive calculator fits in about 47 percent of them.
+\begin{center}
+\begin{tikzpicture}[x=.57cm,y=.64cm]
+\foreach \v/\labelnum/\y/\name in {2.056/2056/5/Mul,2.646/2646/4/Div,18.508/18508/3/Matrix 7 lanes,4.998/4998/2/Matrix 1 lane,7.012/7012/1/Self-test,10.485/10485/0/Interactive}{
+\fill[black!8] (0,\y) rectangle (22.320,\y+.47);
+\fill[teal!75] (0,\y) rectangle (\v,\y+.47);
+\node[font=\small,anchor=east] at (-.3,\y+.23){\name};
+\node[font=\small,anchor=west] at ({\v+.25},\y+.23){\labelnum};
+}
+\end{tikzpicture}
+\end{center}
+\par\noindent\begin{tabularx}{\linewidth}{Y r r r}\toprule
+Build&LEs&Registers&Setup slack\\\midrule
+Standalone multiplier&2,056&932&Not logged\\
+Finalized divider&2,646&812&+6.175 ns\\
+Pipelined matrix (7 lanes)&18,508&3,988&+3.064 ns\\
+Pipelined matrix (1 lane)&4,998&3,484&+6.070 ns\\
+Compact board self-test&7,012&4,156&+1.237 ns\\
+\textbf{Final interactive}&\textbf{10,485}&\textbf{5,943}&\textbf{+0.394 ns}\\\bottomrule
+\end{tabularx}\par
+\sub{What is a logic element?}
+A configurable logic building block that provides combinational and register resources. The fitted design's 8,780 combinational functions and 5,943 registers can share LEs, so the counts do not sum to the total LE usage.
+\par The integrated build uses no embedded multipliers (0/132), dedicated block RAM or PLLs. It uses six physical pins. The recorded hold slack is +0.178 ns. The tight reported data path runs from \code{left[5]} to \code{product[254]}, with data delay 19.885 ns. That data delay alone is not the full setup-timing period.
+\democue{Compilation Report $\rightarrow$ Fitter Summary and Resource Utilization by Entity. Show the current fitted build rather than assuming historical counts match a fresh fit.}
+
+\slide{21}{Fmax, timing constraints and verification}{TIMING MARGIN AND EVIDENCE}
+The board clock stays at 50 MHz. Quartus analyzes the set of constrained register paths using the SDC clock definition.
+\begin{lstlisting}
+create_clock -name clk -period 20.000 [get_ports {clk}]
+\end{lstlisting}
+Setup slack is the available margin relative to the required capture time. Positive slack means the path meets its setup constraint; negative slack indicates a violation. Hold slack checks the minimum delay requirement separately.
+\begin{center}
+\begin{tabular}{lrr}\toprule
+Build&Setup slack (ns)&Estimated limit (MHz)\\\midrule
+Earlier divider&$-2.409$&44.62\\
+Finalized divider&$+6.175$&72.33\\
+Earlier 7-lane matrix&$-2.288$&44.87\\
+Pipelined 7-lane matrix&$+3.064$&59.05\\
+Pipelined 1-lane matrix&$+6.070$&71.79\\
+Compact board self-test&$+1.237$&53.30\\
+Final integrated&$+0.394$&51.00\\\bottomrule
+\end{tabular}
+\end{center}
+Example estimate for the integrated design:
+\[
+f_{\mathrm{est}}=\frac{1000}{20-0.394}\approx51.00\,\mathrm{MHz}.
+\]
+This is a simplified estimate derived from the recorded setup slack at a 20 ns constraint. It is not the actual clock-specific, operating-corner-specific Quartus Fmax Summary, and it does not establish that the board ran at any estimated frequency. The SDC also applies specific boundary exceptions; previous reserved JTAG ports lacked external I/O delays.
+\sub{Verification evidence}
+1,490 integer regression cases across four step configurations, 36 matrix cases across two lane configurations, a 1,435-clock simulated board self-test and a documented physical self-test. Independent Python checks verify readback in the interactive demonstration.
+\democue{Timing Analyzer $\rightarrow$ Setup Summary, Hold Summary, Fmax Summary. Quote the actual clock and corner when available. Measure host wall time separately if asked; no exact measured host times for all iterations are recorded.}
+
+\slide{22}{How to prove the calculator runs on the FPGA}{LIVE EVALUATION CHECKLIST}
+\textbf{Before the meeting:} use the known working compiled SOF. Check cable/device numbering and program once if needed. Prepare RTL Viewer and compilation reports ahead of time; avoid changing Signal Tap or recompiling live.
+\sub{1. Detect the board and open Quartus}
+\begin{lstlisting}
+cd ~/Documents/DSD/Configurable_FPGA_calculator/DSP_interactive/interactive/quartus
+jtagconfig
+quartus board_interactive.qpf &
+quartus_pgm -m jtag -c 1 -o "p;output_board_interactive/board_interactive.sof@1"
+\end{lstlisting}
+Only use the programming command once you confirm cable 1/device 1. Show the USB cable and LED3 heartbeat using your phone camera.
+\sub{2. Demonstrate selectable width without reprogramming}
+\begin{lstlisting}
+cd ~/Documents/DSD/Configurable_FPGA_calculator/DSP_interactive
+python3 interactive/host/dsp_cli.py mul --width 8 --unsigned 13 5
+python3 interactive/host/dsp_cli.py mul --width 128 --unsigned 13 5
+python3 interactive/host/dsp_cli.py mul --width 128 --unsigned 18446744073709551617 3
+\end{lstlisting}
+Expected: 65, 65, and 55340232221128654851. The third input is $2^{64}+1$, demonstrating data wider than 64 bits. Check \code{CHECK: MATCH}.
+\sub{3. Show division, exception and matrix operations}
+\begin{lstlisting}
+python3 interactive/host/dsp_cli.py div --width 8 -- -13 3
+python3 interactive/host/dsp_cli.py div --width 8 13 0
+python3 interactive/host/dsp_cli.py matrix interactive/host/example_matrix.json
+\end{lstlisting}
+Expected: quotient $-4$ and remainder $-1$, divide-by-zero flag, and the example matrix with a matching reference. Invite the evaluator to choose a fresh input.
+\sub{4. Show the synthesized hardware and timing}
+Tools $\rightarrow$ Netlist Viewers $\rightarrow$ RTL Viewer. Expand controller, mul, div, mat and lanes[0].mult. Show Fitter Summary, Setup/Hold and clock-specific Fmax Summary. RTL Viewer shows the circuit, not real-time register values.
+\key{Use the same programmed bitstream throughout the demo. Distinguish FPGA core cycles, host elapsed time, recorded timing estimates, and actual Quartus report results.}
+\end{document}

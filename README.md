@@ -10,6 +10,8 @@ The repository contains an automatic board self-test project and an interactive 
 
 - [Evaluation speaking script (PDF)](docs/FPGA_Evaluation_Speaking_Script.pdf) — page-by-page narration for the 22-slide presentation, live FPGA demonstration checklist, Quartus navigation and evaluator questions.
 - [Evaluation speaking script (Markdown)](docs/FPGA_Evaluation_Speaking_Script.md) — editable speaking notes and commands.
+- [Page-by-page presentation explanation (PDF)](docs/explaination.pdf) — 22-page illustrated study guide matching each presentation slide, including register-level examples, performance analysis and live FPGA evaluation.
+- [Explanation LaTeX source](docs/explaination.tex) — editable source; compile with `pdflatex explaination.tex`.
 
 - [Six-page evaluation reference (PDF)](docs/FPGA_Evaluation_Reference.pdf) — SystemVerilog file map, architecture, register widths, clock-by-clock integer and matrix examples, terminal demonstrations, and timing/resource checks.
 - [LaTeX source](docs/FPGA_Evaluation_Reference.tex) — compile with `pdflatex FPGA_Evaluation_Reference.tex`.
