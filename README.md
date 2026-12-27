@@ -853,3 +853,250 @@ cmp output_board_interactive/board_interactive.sof "$backup" &&
 ```
 
 A `.sof` backup preserves the working programming image, not the source/settings required to reproduce it. Preserve the entire project, parameter configuration, tool version and reports as well. Record new performance numbers after any architectural or debug change.
+
+
+---
+
+## How the PC communicates with the FPGA
+
+This guide explains the 64-bit JTAG mailbox used in the configurable FPGA calculator on the Terasic DE0-Nano (Cyclone IV E). It follows the implementation in [`dsp_command.sv`](https://github.com/DulanaPiti/Configurable_FPGA_calculator/blob/main/DSP_interactive/interactive/rtl/dsp_command.sv).
+
+### 1. System overview
+
+The Python application runs on the computer. It collects operands and configuration settings, sends commands through the USB-Blaster and JTAG interface, and displays the returned results. The arithmetic is performed by the hardware circuits inside the FPGA.
+
+```mermaid
+flowchart TD
+    PC["PC · Python application"]
+    JTAG["USB-Blaster · JTAG"]
+    MB["64-bit source / probe interface"]
+    CTRL["dsp_command.sv"]
+    MUL["Integer multiplier"]
+    DIV["Integer divider"]
+    MAT["Matrix multiplier"]
+    PC <-->|Commands and responses| JTAG
+    JTAG <-->|Serial transfer| MB
+    MB <-->|Source and probe words| CTRL
+    CTRL <-->|Operands and result| MUL
+    CTRL <-->|Operands and result| DIV
+    CTRL <-->|Matrices and result| MAT
+```
+
+The mailbox uses the Quartus `altsource_probe` interface. It provides two 64-bit words.
+
+- **Source** — the PC writes a command for the FPGA.
+- **Probe** — the FPGA returns its status and data for the PC.
+
+JTAG transfers these words serially. Inside the FPGA, the command controller accesses parallel signals and runs on the board's 50 MHz clock.
+
+### 2. Source packet (PC → FPGA)
+
+Each source packet has 64 bits, numbered from 63 down to 0.
+
+| Field | Bit positions | Width | Purpose |
+| --- | --- | ---: | --- |
+| Toggle | 63 | 1 | Indicates a new command |
+| Reserved | 62:44 | 19 | Unused; host sets these bits to zero |
+| Opcode | 43:40 | 4 | Selects the command |
+| Address | 39:32 | 8 | Identifies the register, configuration, or matrix location |
+| Payload data | 31:0 | 32 | Contains the value being sent |
+
+Think of a command as an instruction to store the number 13 in register A.
+
+- The **opcode** tells the FPGA to load an operand.
+- The **address** identifies the destination in register A.
+- The **payload** contains the numerical value 13.
+- The **toggle** tells the FPGA that a new command is ready.
+
+#### Opcodes
+
+| Opcode | Operation | Description |
+| ---: | --- | --- |
+| 0 | Read protocol version | Returns version 1 |
+| 1 | Load integer operands or configuration | Writes a word of A, a word of B, or configuration settings |
+| 2 | Start integer multiplication | Activates the integer multiplier |
+| 3 | Start integer division | Activates the integer divider |
+| 4 | Load matrix A | Writes one signed 16-bit matrix element |
+| 5 | Load matrix B | Writes one signed 16-bit matrix element |
+| 6 | Start matrix multiplication | Starts the matrix engine after both banks are fully loaded |
+| 7 | Read result | Retrieves a product word, quotient word, remainder word, or matrix result |
+| 8 | Clear state | Clears operand registers, configuration, result-valid status, arithmetic error flags, and matrix-load tracking |
+
+An unsupported opcode or invalid address raises a command error.
+
+### 3. Example — calculate 13 × 5
+
+Assume the operand registers have been cleared, the acknowledgement initially equals 0, and the requested mode is 8-bit unsigned.
+
+| Step | Toggle | Opcode | Address | Payload | Effect |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | 1 | 1 | 0 | 13 | Store 13 in the low word of A |
+| 2 | 0 | 1 | 4 | 5 | Store 5 in the low word of B |
+| 3 | 1 | 1 | 8 | 0 | Select 8-bit unsigned operation |
+| 4 | 0 | 2 | 0 | 0 | Start integer multiplication |
+| 5 | 1 | 7 | 0 | 0 | Read the low word of the product |
+
+The host holds each packet until its acknowledgement arrives before proceeding to the next command.
+
+```mermaid
+sequenceDiagram
+    participant PC
+    participant C as FPGA controller
+    participant M as Multiplier
+    PC->>C: Load A = 13
+    C-->>PC: Ack
+    PC->>C: Load B = 5
+    C-->>PC: Ack
+    PC->>C: Configure 8-bit unsigned
+    C-->>PC: Ack
+    PC->>C: Start multiply
+    C->>M: Start with A, B and width
+    M-->>C: Done, product = 65
+    C-->>PC: Ack, valid = 1
+    PC->>C: Read product word 0
+    C-->>PC: Ack, data = 65
+```
+
+The multiply command completes after the hardware engine finishes. A separate read command retrieves the numerical product.
+
+In 8-bit mode the multiplier performs eight arithmetic iterations. At 50 MHz this corresponds to 160 ns of core computation, excluding the controller and JTAG communication overhead.
+
+### 4. How can a 32-bit payload carry a 128-bit operand?
+
+Each operand register is 128 bits wide, so the host divides the value into four 32-bit words. The lowest word is transmitted first (least significant word first, or LSW first).
+
+| Word | Operand bits | Address for A | Address for B |
+| ---: | --- | ---: | ---: |
+| 0 | 31:0 | 0 | 4 |
+| 1 | 63:32 | 1 | 5 |
+| 2 | 95:64 | 2 | 6 |
+| 3 | 127:96 | 3 | 7 |
+
+All four words together form the original value.
+
+For example, 4294967297 is hexadecimal `0x0000000100000001`. To load it into A, write 1 to address 0, 1 to address 1, and 0 to addresses 2 and 3.
+
+The FPGA can also return its full 256-bit integer product as eight 32-bit words.
+
+#### Selecting the calculation width
+
+Opcode 1 with address 8 writes the configuration.
+
+| Payload bits | Setting |
+| --- | --- |
+| 2:0 | Integer bit-width selection |
+| 3 | Signed mode (0 = unsigned, 1 = signed) |
+| 5:4 | Matrix size selection |
+
+| Width selector | Active integer width |
+| ---: | ---: |
+| 0 | 8 bits |
+| 1 | 16 bits |
+| 2 | 32 bits |
+| 3 | 64 bits |
+| 4 | 128 bits |
+
+The physical FPGA circuit stays the same. Its width-control logic selects the active low bits of each integer operand and determines how many iterations are performed. In signed mode, bit N−1 is interpreted as the sign bit, where N is the selected width.
+
+**The communication packet size is independent of the arithmetic bit width.** Each mailbox word remains 64 bits even when the calculator is operating on 8-bit or 128-bit values.
+
+#### Matrix operands
+
+Opcodes 4 and 5 write the two matrix banks. Each bank has 49 slots, sufficient for a 7×7 matrix. The payload's lowest 16 bits contain one matrix element. The host loads all 49 slots of each bank, padding unused positions for smaller matrices. Opcode 6 starts the matrix calculation for the configured size (3×3, 5×5 or 7×7).
+
+The matrix engine uses fixed signed 16-bit elements and produces signed 35-bit outputs. Its size setting is separate from the integer-width setting.
+
+### 5. Probe packet (FPGA → PC)
+
+Each probe packet is a 64-bit response containing status flags and returned numerical data.
+
+| Field | Bit positions | Width | Purpose |
+| --- | --- | ---: | --- |
+| Ack | 63 | 1 | Matches the processed command's toggle |
+| Busy | 62 | 1 | Controller is processing a command |
+| Err | 61 | 1 | Command or core error |
+| Div0 | 60 | 1 | Division by zero occurred |
+| Ovf | 59 | 1 | Division overflow occurred |
+| Valid | 58 | 1 | A calculation result is available |
+| Rdy | 57 | 1 | Controller is initialized |
+| Reserved | 56 | 1 | Zero |
+| Magic | 55:40 | 16 | Fixed protocol identifier `0xD5D1` |
+| Reserved | 39:35 | 5 | Zero |
+| Returned data | 34:0 | 35 | Response value or result word |
+
+The magic value lets the host identify the expected mailbox protocol. Ready indicates that initialization is complete.
+
+The returned data field has 35 bits so the matrix engine can return a complete signed output element in one response. Integer results are read in 32-bit sections, zero-extended to 35 bits by the controller.
+
+#### Result addresses (opcode 7)
+
+| Address range | Returned value |
+| --- | --- |
+| 0–7 | 256-bit integer product, one 32-bit word at a time |
+| 8–11 | 128-bit quotient, one 32-bit word at a time |
+| 12–15 | 128-bit remainder, one 32-bit word at a time |
+| 32–80 | Matrix result entries 0–48, one signed 35-bit value at a time |
+
+The controller checks that a result is valid and that the requested address matches the type of the most recent result.
+
+### 6. Why do we need Toggle and Ack?
+
+JTAG and the board's 50 MHz clock operate independently. The source packet can remain present for many FPGA clock cycles. A handshake ensures the controller recognizes each new command only once during normal operation.
+
+| Situation | PC Toggle | FPGA Ack |
+| --- | ---: | ---: |
+| Initially idle | 0 | 0 |
+| PC submits a new command | 1 | 0 |
+| FPGA completes the command | 1 | 1 |
+| PC submits the next command | 0 | 1 |
+| FPGA completes that command | 0 | 0 |
+
+When the synchronized toggle differs from Ack, the controller detects a new command. On completion, it updates Ack to match the saved toggle.
+
+This is a **stop-and-wait handshake**. There is only one outstanding command at a time.
+
+#### How the controller safely receives a command
+
+The RTL specifies that the host first stages the opcode, address and data with the previous toggle unchanged, waits at least 1 ms, flips the toggle and holds the packet until acknowledgement. This keeps the payload stable while the controller detects and captures it.
+
+Inside the FPGA, two register stages (`source_meta` and `source_sync`) sample the incoming source word. The controller passes through the following states.
+
+```mermaid
+flowchart TD
+    I["IDLE"]
+    T{"Toggle differs from Ack?"}
+    S["SETTLE"]
+    C["CAPTURE · latch source packet"]
+    E["EXECUTE · decode command"]
+    W["Wait for core or read result, if required"]
+    F["FINISH · update Ack"]
+    I --> T
+    T -->|No| I
+    T -->|Yes| S
+    S --> C --> E --> W --> F --> I
+```
+
+On reset, the controller absorbs any stale JTAG toggle in its BOOT state so that an old command is not replayed. The host must wait for Ready before submitting commands.
+
+### 7. What to show during the evaluation
+
+- Enter operands and select the bit width in the PC application.
+- Run an operation with the FPGA connected through the USB-Blaster.
+- Show the result received by the computer.
+- Open the Quartus RTL Viewer and expand the command controller to locate the multiplier, divider and matrix engine.
+- Point to the operation command and result status signals to explain how the hardware is activated.
+- Explain that the 50 MHz board clock controls arithmetic registers, while JTAG handles communication.
+
+A useful demonstration is to run the same operands with different selected widths. The FPGA keeps the same programmed hardware, while the control logic changes the active operand width and arithmetic iteration count.
+
+#### Suggested explanation for the evaluator
+
+> We implemented a bidirectional 64-bit mailbox using the FPGA's JTAG interface. The computer sends operands, configuration settings and operation commands. The command controller decodes these packets and activates the appropriate hardware arithmetic circuit. Once the calculation finishes, the computer retrieves the result through the probe interface. A toggle-and-acknowledgement mechanism ensures that each command is processed once during normal operation. The arithmetic takes place inside the FPGA, while the PC handles input, output and communication.
+
+### Source files
+
+- [board_interactive.sv](https://github.com/DulanaPiti/Configurable_FPGA_calculator/blob/main/DSP_interactive/interactive/rtl/board_interactive.sv) — physical board top level and JTAG interface.
+- [dsp_command.sv](https://github.com/DulanaPiti/Configurable_FPGA_calculator/blob/main/DSP_interactive/interactive/rtl/dsp_command.sv) — command decoder, handshake, operand storage, core control and result selection.
+- [int_multiplier.sv](https://github.com/DulanaPiti/Configurable_FPGA_calculator/blob/main/DSP_interactive/rtl/int_multiplier.sv) — iterative integer multiplication.
+- [int_divider.sv](https://github.com/DulanaPiti/Configurable_FPGA_calculator/blob/main/DSP_interactive/rtl/int_divider.sv) — iterative integer division.
+- [matrix_multiplier.sv](https://github.com/DulanaPiti/Configurable_FPGA_calculator/blob/main/DSP_interactive/rtl/matrix_multiplier.sv) — matrix multiplication engine.
